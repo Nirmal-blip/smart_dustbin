@@ -23,29 +23,101 @@ import {
   BarChart3,
   Navigation,
   Filter,
+  LogIn,
+  LogOut,
+  KeyRound,
+  UserCircle2,
+  Building2,
+  UserPlus,
+  ShieldAlert,
+  Trash,
 } from 'lucide-react';
 
 const API_BASE = '/api/bin';
-
 const BIN_HEIGHT_CM = 40.0;
 const FULL_THRESHOLD_CM = 10.0;
 
 export default function App() {
-  const [view, setView] = useState('home'); // 'home' | 'dashboard' | 'dispatch' | 'analytics'
+  const [view, setView] = useState('home'); // 'home' | 'dashboard' | 'officerPortal' | 'driverPortal' | 'analytics' | 'hiddenAdmin'
   const [bin, setBin] = useState(null);
   const [connectedBins, setConnectedBins] = useState([]);
+  const [officers, setOfficers] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [activeDispatch, setActiveDispatch] = useState(null);
   const [dispatchHistory, setDispatchHistory] = useState([]);
   const [logs, setLogs] = useState([]);
   const [backendOnline, setBackendOnline] = useState(false);
   const [verifyingSeconds, setVerifyingSeconds] = useState(0);
-  const [binFilter, setBinFilter] = useState('ALL'); // 'ALL' | 'CRITICAL'
+  const [binFilter, setBinFilter] = useState('ALL');
+
+  // 1. Hidden Admin Auth State (accessible ONLY via #admin URL hash)
+  const [adminSession, setAdminSession] = useState(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem('cleanroute_admin') || 'null');
+    } catch {
+      return null;
+    }
+  });
+  const [adminIdInput, setAdminIdInput] = useState('');
+  const [adminPinInput, setAdminPinInput] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [adminSuccess, setAdminSuccess] = useState('');
+
+  // New Officer Form (Admin)
+  const [newOfficer, setNewOfficer] = useState({
+    id: '',
+    name: '',
+    designation: 'Ward Sanitation Officer',
+    ward: 'Ward 12 · Ahmedabad',
+    phone: '',
+    pin: '',
+  });
+
+  // 2. Municipal Corporation Officer Auth State
+  const [loggedInOfficerId, setLoggedInOfficerId] = useState(
+    () => localStorage.getItem('cleanroute_officer_id') || ''
+  );
+  const [officerIdInput, setOfficerIdInput] = useState('AMC-01');
+  const [officerPinInput, setOfficerPinInput] = useState('1111');
+  const [officerError, setOfficerError] = useState('');
+  const [officerSuccess, setOfficerSuccess] = useState('');
+
+  // New Driver Form (Corporation Officer)
+  const [newDriver, setNewDriver] = useState({
+    id: '',
+    name: '',
+    truckNo: '',
+    phone: '',
+    zone: 'Ward 12 · Sector 4',
+    pin: '',
+  });
+
+  // 3. Sanitation Driver Auth State
+  const [loggedInDriverId, setLoggedInDriverId] = useState(
+    () => localStorage.getItem('cleanroute_driver_id') || ''
+  );
+  const [driverIdInput, setDriverIdInput] = useState('DRV-02');
+  const [driverPinInput, setDriverPinInput] = useState('2345');
+  const [driverError, setDriverError] = useState('');
+
   const timerRef = useRef(null);
+
+  // Detect hidden #admin route without exposing any UI link
+  useEffect(() => {
+    const checkHash = () => {
+      if (window.location.hash === '#admin' || window.location.pathname === '/admin') {
+        setView('hiddenAdmin');
+      }
+    };
+    checkHash();
+    window.addEventListener('hashchange', checkHash);
+    return () => window.removeEventListener('hashchange', checkHash);
+  }, []);
 
   const syncPayload = (data) => {
     if (data.bin) setBin(data.bin);
     setConnectedBins(Array.isArray(data.connectedBins) ? data.connectedBins : []);
+    if (data.officers) setOfficers(data.officers);
     if (data.drivers) setDrivers(data.drivers);
     setActiveDispatch(data.activeDispatch || null);
     if (data.dispatchHistory) setDispatchHistory(data.dispatchHistory);
@@ -69,6 +141,245 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
+  const currentOfficer =
+    officers.find((o) => o.id === loggedInOfficerId && o.loggedIn) || null;
+
+  const currentDriver =
+    drivers.find((d) => d.id === loggedInDriverId && d.loggedIn) || null;
+
+  // -------- ADMIN HANDLERS --------
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+    setAdminError('');
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminId: adminIdInput, pin: adminPinInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminError(data.error || 'Invalid credentials');
+      } else {
+        const sessionObj = {
+          id: adminIdInput.trim().toUpperCase(),
+          pin: adminPinInput.trim(),
+          name: data.admin.name,
+        };
+        setAdminSession(sessionObj);
+        sessionStorage.setItem('cleanroute_admin', JSON.stringify(sessionObj));
+        syncPayload(data);
+      }
+    } catch {
+      setAdminError('Unable to reach server');
+    }
+  };
+
+  const handleAdminLogout = () => {
+    setAdminSession(null);
+    sessionStorage.removeItem('cleanroute_admin');
+    setAdminIdInput('');
+    setAdminPinInput('');
+    window.location.hash = '';
+    setView('home');
+  };
+
+  const handleCreateOfficer = async (e) => {
+    e.preventDefault();
+    setAdminError('');
+    setAdminSuccess('');
+    try {
+      const res = await fetch('/api/admin/officers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminId: adminSession.id,
+          adminPin: adminSession.pin,
+          ...newOfficer,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminError(data.error || 'Failed to create officer');
+      } else {
+        syncPayload(data);
+        setAdminSuccess(
+          `Municipal Officer ${newOfficer.name} (${newOfficer.id.toUpperCase()}) added.`
+        );
+        setNewOfficer({
+          id: '',
+          name: '',
+          designation: 'Ward Sanitation Officer',
+          ward: 'Ward 12 · Ahmedabad',
+          phone: '',
+          pin: '',
+        });
+      }
+    } catch {
+      setAdminError('Server connection error');
+    }
+  };
+
+  const handleDeleteOfficer = async (officerId) => {
+    setAdminError('');
+    try {
+      const res = await fetch(`/api/admin/officers/${officerId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adminId: adminSession.id,
+          adminPin: adminSession.pin,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) syncPayload(data);
+    } catch {
+      setAdminError('Failed to remove officer');
+    }
+  };
+
+  // -------- MUNICIPAL OFFICER HANDLERS --------
+  const handleOfficerLogin = async (e) => {
+    e.preventDefault();
+    setOfficerError('');
+    try {
+      const res = await fetch('/api/officer/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ officerId: officerIdInput, pin: officerPinInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOfficerError(data.error || 'Officer login failed');
+      } else {
+        setLoggedInOfficerId(data.officer.id);
+        localStorage.setItem('cleanroute_officer_id', data.officer.id);
+        syncPayload(data);
+      }
+    } catch {
+      setOfficerError('Unable to reach server');
+    }
+  };
+
+  const handleOfficerLogout = async () => {
+    if (!currentOfficer) return;
+    try {
+      const res = await fetch('/api/officer/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ officerId: currentOfficer.id }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setLoggedInOfficerId('');
+        localStorage.removeItem('cleanroute_officer_id');
+        syncPayload(data);
+      }
+    } catch {
+      setOfficerError('Logout failed');
+    }
+  };
+
+  const handleCreateDriver = async (e) => {
+    e.preventDefault();
+    setOfficerError('');
+    setOfficerSuccess('');
+    try {
+      const res = await fetch('/api/officer/drivers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          officerId: currentOfficer.id,
+          ...newDriver,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOfficerError(data.error || 'Failed to add driver');
+      } else {
+        syncPayload(data);
+        setOfficerSuccess(
+          `Driver ${newDriver.name} (${newDriver.id.toUpperCase()}) added to fleet.`
+        );
+        setNewDriver({
+          id: '',
+          name: '',
+          truckNo: '',
+          phone: '',
+          zone: currentOfficer.ward,
+          pin: '',
+        });
+      }
+    } catch {
+      setOfficerError('Server error while adding driver');
+    }
+  };
+
+  const handleDeleteDriver = async (driverId) => {
+    setOfficerError('');
+    try {
+      const res = await fetch(`/api/officer/drivers/${driverId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ officerId: currentOfficer.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setOfficerError(data.error || 'Cannot remove driver');
+      } else {
+        syncPayload(data);
+      }
+    } catch {
+      setOfficerError('Failed to remove driver');
+    }
+  };
+
+  // -------- DRIVER HANDLERS --------
+  const handleDriverLogin = async (e) => {
+    e.preventDefault();
+    setDriverError('');
+    try {
+      const res = await fetch('/api/driver/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driverId: driverIdInput, pin: driverPinInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDriverError(data.error || 'Driver login failed');
+      } else {
+        setLoggedInDriverId(data.driver.id);
+        localStorage.setItem('cleanroute_driver_id', data.driver.id);
+        syncPayload(data);
+      }
+    } catch {
+      setDriverError('Unable to reach server');
+    }
+  };
+
+  const handleDriverLogout = async () => {
+    if (!currentDriver) return;
+    setDriverError('');
+    try {
+      const res = await fetch('/api/driver/logout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driverId: currentDriver.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDriverError(data.error || 'Logout blocked');
+      } else {
+        setLoggedInDriverId('');
+        localStorage.removeItem('cleanroute_driver_id');
+        syncPayload(data);
+      }
+    } catch {
+      setDriverError('Unable to reach server');
+    }
+  };
+
+  // -------- TELEMETRY & DISPATCH HANDLERS --------
   const sendBinState = async (fullState, distanceCm) => {
     try {
       const res = await fetch(`${API_BASE}/update`, {
@@ -161,20 +472,26 @@ export default function App() {
   const fillPercent = bin ? calcFillPercent(bin) : 0;
   const alertCount = logs.filter((l) => l.type === 'FULL_ALERT').length;
 
-  // Filter ONLY live connected bins (no dummy bins)
   const filteredConnectedBins = connectedBins.filter((item) => {
     if (binFilter === 'CRITICAL') return item.status === 'FULL';
     return true;
   });
 
+  const driverAssignedTask =
+    currentDriver && activeDispatch?.driverId === currentDriver.id
+      ? activeDispatch
+      : null;
+
   return (
     <div className="min-h-screen bg-[#FAFBFD] text-slate-900 font-sans antialiased selection:bg-emerald-200">
-      {/* Shared Top Navigation Bar */}
+      {/* Top Navigation Bar (Admin route is intentionally NOT listed here) */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
-          {/* Brand Logo */}
           <button
-            onClick={() => setView('home')}
+            onClick={() => {
+              window.location.hash = '';
+              setView('home');
+            }}
             className="flex items-center gap-3 text-left cursor-pointer group shrink-0"
           >
             <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm group-hover:bg-emerald-600 transition-colors">
@@ -190,7 +507,6 @@ export default function App() {
             </div>
           </button>
 
-          {/* Center 4-Tab Navigation Switcher */}
           <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto">
             <button
               onClick={() => setView('home')}
@@ -220,20 +536,27 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setView('dispatch')}
+              onClick={() => setView('officerPortal')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                view === 'dispatch'
+                view === 'officerPortal'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Truck className="w-3.5 h-3.5" />
-              Driver Dispatch
-              {activeDispatch && (
-                <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                  1
-                </span>
-              )}
+              <Building2 className="w-3.5 h-3.5" />
+              {currentOfficer ? `Officer: ${currentOfficer.id}` : 'Corporation Officer'}
+            </button>
+
+            <button
+              onClick={() => setView('driverPortal')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                view === 'driverPortal'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserCircle2 className="w-3.5 h-3.5" />
+              {currentDriver ? `Driver: ${currentDriver.id}` : 'Driver Login'}
             </button>
 
             <button
@@ -249,8 +572,7 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right Live Hardware Connection Pill */}
-          <div className="hidden md:flex items-center gap-3 shrink-0">
+          <div className="hidden lg:flex items-center gap-3 shrink-0">
             <div
               className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
                 !backendOnline
@@ -270,14 +592,279 @@ export default function App() {
                 }`}
               />
               {!backendOnline
-                ? 'Connecting to Render...'
+                ? 'Connecting...'
                 : esp32Connected
-                ? `ESP32 Connected (${connectedBins.length} Live)`
+                ? 'ESP32 Connected'
                 : 'Dustbin Data Not Connected'}
             </div>
           </div>
         </div>
       </header>
+
+      {/* ================================================================= */}
+      {/* HIDDEN VIEW: SYSTEM ADMINISTRATOR PORTAL (ONLY VIA #admin)        */}
+      {/* ================================================================= */}
+      {view === 'hiddenAdmin' && (
+        <main className="max-w-5xl mx-auto px-6 py-10">
+          {!adminSession ? (
+            <div className="bg-slate-900 text-white border border-slate-800 rounded-2xl p-8 max-w-md mx-auto shadow-xl space-y-6">
+              <div className="space-y-1.5 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-rose-600/20 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto mb-3">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <span className="text-[11px] font-mono uppercase tracking-widest text-rose-400">
+                  Restricted System Route
+                </span>
+                <h2 className="text-xl font-bold">System Administrator Login</h2>
+                <p className="text-xs text-slate-400">
+                  Authenticate to provision Municipal Corporation Officers.
+                </p>
+              </div>
+
+              <form onSubmit={handleAdminLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Admin ID
+                  </label>
+                  <input
+                    type="text"
+                    value={adminIdInput}
+                    onChange={(e) => setAdminIdInput(e.target.value)}
+                    placeholder="ADMIN-01"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Security PIN
+                  </label>
+                  <input
+                    type="password"
+                    value={adminPinInput}
+                    onChange={(e) => setAdminPinInput(e.target.value)}
+                    placeholder="••••"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm font-mono text-white focus:outline-none focus:border-emerald-500"
+                    required
+                  />
+                </div>
+
+                {adminError && (
+                  <p className="text-xs font-semibold text-rose-300 bg-rose-950/80 border border-rose-800 px-3 py-2 rounded-lg">
+                    {adminError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Unlock Admin Console
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Admin Header Bar */}
+              <div className="bg-slate-900 text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-mono text-emerald-400 uppercase">
+                      Hidden Admin Console · {adminSession.id}
+                    </span>
+                    <h2 className="text-lg font-bold">{adminSession.name}</h2>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleAdminLogout}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Admin Logout
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Add Municipal Corporation Officer Form */}
+                <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-emerald-600" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Add Municipal Corporation Officer
+                    </h3>
+                  </div>
+
+                  <form onSubmit={handleCreateOfficer} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Officer ID *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="AMC-02"
+                          value={newOfficer.id}
+                          onChange={(e) =>
+                            setNewOfficer({ ...newOfficer, id: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Login PIN *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="2222"
+                          value={newOfficer.pin}
+                          onChange={(e) =>
+                            setNewOfficer({ ...newOfficer, pin: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Officer Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Rajeshwar Desai"
+                        value={newOfficer.name}
+                        onChange={(e) =>
+                          setNewOfficer({ ...newOfficer, name: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Designation
+                      </label>
+                      <input
+                        type="text"
+                        value={newOfficer.designation}
+                        onChange={(e) =>
+                          setNewOfficer({ ...newOfficer, designation: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Assigned Ward / Corporation Zone
+                      </label>
+                      <input
+                        type="text"
+                        value={newOfficer.ward}
+                        onChange={(e) =>
+                          setNewOfficer({ ...newOfficer, ward: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Official Phone
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="+91 98250 12345"
+                        value={newOfficer.phone}
+                        onChange={(e) =>
+                          setNewOfficer({ ...newOfficer, phone: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    {adminError && (
+                      <p className="text-rose-600 font-semibold">{adminError}</p>
+                    )}
+                    {adminSuccess && (
+                      <p className="text-emerald-700 font-semibold">{adminSuccess}</p>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white font-semibold transition cursor-pointer"
+                    >
+                      Register Corporation Officer
+                    </button>
+                  </form>
+                </div>
+
+                {/* Registered Officers List */}
+                <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Registered Municipal Corporation Officers ({officers.length})
+                    </h3>
+                  </div>
+
+                  <div className="divide-y divide-slate-100">
+                    {officers.map((off) => (
+                      <div
+                        key={off.id}
+                        className="p-5 flex items-center justify-between gap-4"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-900 text-white">
+                              {off.id}
+                            </span>
+                            <p className="text-sm font-bold text-slate-900">{off.name}</p>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-1">
+                            {off.designation} · {off.ward} · {off.phone}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                              off.loggedIn
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-slate-100 text-slate-500 border-slate-200'
+                            }`}
+                          >
+                            {off.loggedIn ? 'Active Session' : 'Offline'}
+                          </span>
+
+                          {off.id !== 'AMC-01' && (
+                            <button
+                              onClick={() => handleDeleteOfficer(off.id)}
+                              className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Remove Officer"
+                            >
+                              <Trash className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      )}
 
       {/* ================================================================= */}
       {/* VIEW 1: PRODUCT OVERVIEW                                          */}
@@ -311,24 +898,25 @@ export default function App() {
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and automated driver dispatch—tracking only live connected hardware nodes in real time.
+                  CleanRoute connects live HC-SR04 ultrasonic depth sensors on an ESP32 directly to Municipal Corporation Officers and on-duty sanitation drivers—tracking only live connected hardware nodes.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3.5 pt-2">
                   <button
-                    onClick={() => setView('dashboard')}
+                    onClick={() => setView('officerPortal')}
                     className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
                   >
-                    Open Live Command
+                    <Building2 className="w-4 h-4" />
+                    Corporation Officer Portal
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
                   <button
-                    onClick={() => setView('dispatch')}
+                    onClick={() => setView('driverPortal')}
                     className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold transition cursor-pointer"
                   >
-                    <Truck className="w-4 h-4 text-emerald-600" />
-                    Driver Dispatch Fleet
+                    <LogIn className="w-4 h-4 text-emerald-600" />
+                    Driver Shift Login
                   </button>
                 </div>
 
@@ -338,8 +926,10 @@ export default function App() {
                     <p className="text-xs text-slate-500 mt-0.5">Ultrasonic Trigger</p>
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-slate-900">5.0 sec</p>
-                    <p className="text-xs text-slate-500 mt-0.5">False-Alarm Filter</p>
+                    <p className="text-xl font-bold text-slate-900">
+                      {drivers.filter((d) => d.loggedIn).length} On-Duty
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">Logged-In Drivers</p>
                   </div>
                   <div>
                     <p className="text-xl font-bold text-slate-900">
@@ -350,7 +940,6 @@ export default function App() {
                 </div>
               </motion.div>
 
-              {/* Right Hero Interactive Live Preview Card */}
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -438,69 +1027,20 @@ export default function App() {
 
                   <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">1. Measure</p>
+                      <p className="font-bold text-slate-800">1. Detect</p>
                       <p className="text-slate-500 mt-0.5">HC-SR04 Echo</p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">2. Verify</p>
-                      <p className="text-slate-500 mt-0.5">5s ESP32 Timer</p>
+                      <p className="font-bold text-slate-800">2. Dispatch</p>
+                      <p className="text-slate-500 mt-0.5">On-Duty Driver</p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">3. Dispatch</p>
-                      <p className="text-slate-500 mt-0.5">Driver Assigned</p>
+                      <p className="font-bold text-slate-800">3. Clear</p>
+                      <p className="text-slate-500 mt-0.5">Verified Reset</p>
                     </div>
                   </div>
                 </div>
               </motion.div>
-            </div>
-          </section>
-
-          <section className="max-w-7xl mx-auto px-6 py-16 space-y-10">
-            <div className="max-w-2xl">
-              <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">
-                End-to-End Architecture
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
-                From ultrasonic depth sensing to automated driver dispatch.
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
-                  <Cpu className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-bold text-slate-900">
-                  1. HC-SR04 Ultrasonic Depth
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Mounted beneath the bin lid on GPIO 5 (TRIG) and GPIO 18 (ECHO), the sensor tracks remaining headroom in centimeters and sends 5-second heartbeats.
-                </p>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-bold text-slate-900">
-                  2. 5-Second Debounce Logic
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Verifies that clearance stays at or below 10.0 cm for 5 continuous seconds before switching Red LED (GPIO 23) on and alerting the cloud backend.
-                </p>
-              </div>
-
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <Truck className="w-5 h-5" />
-                </div>
-                <h3 className="text-base font-bold text-slate-900">
-                  3. Automated Fleet Dispatch
-                </h3>
-                <p className="text-sm text-slate-600 leading-relaxed">
-                  Upon receiving a FULL alert, the backend automatically assigns the nearest available municipal truck and closes the ticket once the sensor confirms clearance.
-                </p>
-              </div>
             </div>
           </section>
         </main>
@@ -511,7 +1051,6 @@ export default function App() {
       {/* ================================================================= */}
       {view === 'dashboard' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          {/* Top Summary Strip */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center justify-between text-slate-500">
@@ -547,7 +1086,7 @@ export default function App() {
               <p className="text-xs text-slate-500 mt-1">
                 {activeDispatch
                   ? `${activeDispatch.driverName} · ETA ${activeDispatch.etaMins}m`
-                  : 'No active pickup needed'}
+                  : `${drivers.filter((d) => d.loggedIn).length} driver(s) logged in`}
               </p>
             </div>
 
@@ -559,7 +1098,7 @@ export default function App() {
               <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
                 {String(alertCount).padStart(2, '0')}
               </p>
-              <p className="text-xs text-slate-500 mt-1">ESP32 → Render Cloud API</p>
+              <p className="text-xs text-slate-500 mt-1">ESP32 → Cloud API</p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -574,7 +1113,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Main Dashboard Grid */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <div className="lg:col-span-8 space-y-6">
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
@@ -616,7 +1154,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Visual Cross-Section + Hardware Specs */}
                 <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
                   <div className="md:col-span-4 flex flex-col items-center">
                     <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
@@ -711,10 +1248,10 @@ export default function App() {
                           {activeDispatch.stage}
                         </div>
                         <button
-                          onClick={() => setView('dispatch')}
+                          onClick={() => setView('officerPortal')}
                           className="font-bold underline text-rose-700 cursor-pointer"
                         >
-                          Manage Driver →
+                          Officer Dispatch →
                         </button>
                       </div>
                     )}
@@ -759,7 +1296,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Live Hardware Dispatch Map (Only Connected Node) */}
+              {/* Live Hardware Dispatch Map */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
@@ -793,7 +1330,6 @@ export default function App() {
                     />
                   </svg>
 
-                  {/* Route Line shown only when BIN-101 is connected */}
                   {esp32Connected && (
                     <svg className="absolute inset-0 w-full h-full pointer-events-none">
                       <motion.path
@@ -808,7 +1344,6 @@ export default function App() {
                     </svg>
                   )}
 
-                  {/* Depot Marker */}
                   <div
                     style={{ left: '18%', top: '28%' }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm"
@@ -817,7 +1352,6 @@ export default function App() {
                     DEPOT
                   </div>
 
-                  {/* Render ONLY connected hardware nodes */}
                   {esp32Connected ? (
                     <div
                       style={{ left: '64%', top: '62%' }}
@@ -850,18 +1384,17 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right 4 Columns: Municipal Dispatch Log */}
             <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Municipal Dispatch Log</h3>
+                <h3 className="text-sm font-bold text-slate-900">Municipal Activity Log</h3>
                 <span className="text-xs font-mono text-slate-400">{logs.length} events</span>
               </div>
 
               <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
                 {logs.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500 space-y-1">
-                    <p className="font-semibold text-slate-700">No alerts triggered yet</p>
-                    <p>Connect your ESP32 sensor or click "Simulate Full Bin (5s)".</p>
+                    <p className="font-semibold text-slate-700">No events logged yet</p>
+                    <p>Connect your ESP32 sensor or log in as Officer / Driver.</p>
                   </div>
                 ) : (
                   logs.map((log) => (
@@ -877,7 +1410,7 @@ export default function App() {
                           ) : (
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           )}
-                          {log.type === 'FULL_ALERT' ? 'Municipal Alert Sent' : 'Bin Cleared'}
+                          {log.type === 'FULL_ALERT' ? 'Dispatch Alert' : 'System Event'}
                         </span>
                         <span className="font-mono text-[11px] text-slate-400">
                           {new Date(log.timestamp).toLocaleTimeString([], {
@@ -898,246 +1431,513 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 3: DRIVER DISPATCH & FLEET MANAGEMENT                        */}
+      {/* VIEW 3: MUNICIPAL CORPORATION OFFICER PORTAL (LOGIN + ADD DRIVER) */}
       {/* ================================================================= */}
-      {view === 'dispatch' && (
-        <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          {activeDispatch ? (
-            <div className="bg-white border-2 border-rose-200 rounded-2xl p-6 shadow-xs space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-rose-600 text-white flex items-center justify-center">
-                    <Truck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
-                        {activeDispatch.ticketId}
-                      </span>
-                      <span className="text-xs font-semibold text-rose-600">
-                        ACTIVE PICKUP DISPATCH
-                      </span>
-                    </div>
-                    <h2 className="text-lg font-bold text-slate-900 mt-0.5">
-                      {activeDispatch.binId} · {activeDispatch.location}
-                    </h2>
-                  </div>
+      {view === 'officerPortal' && (
+        <main className="max-w-7xl mx-auto px-6 py-8">
+          {!currentOfficer ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md mx-auto shadow-sm space-y-6">
+              <div className="space-y-1.5 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto mb-3">
+                  <Building2 className="w-5 h-5" />
                 </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  {activeDispatch.stage === 'EN_ROUTE' && (
-                    <button
-                      onClick={() => handleDispatchStage('ON_SITE')}
-                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition cursor-pointer"
-                    >
-                      Mark Driver Arrived On-Site
-                    </button>
-                  )}
-                  <button
-                    onClick={() => handleDispatchStage('COMPLETED')}
-                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    Confirm Bin Emptied & Close Ticket
-                  </button>
-                </div>
+                <h2 className="text-xl font-bold text-slate-900">
+                  Municipal Corporation Officer Login
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Sign in with your Corporation Officer ID and PIN to manage sanitation drivers and ward dispatches.
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
-                {[
-                  { step: '1. Sensor Triggered', desc: `HC-SR04 <= 10 cm`, done: true },
-                  {
-                    step: '2. Truck Assigned',
-                    desc: `${activeDispatch.truckNo}`,
-                    done: true,
-                  },
-                  {
-                    step: '3. Driver En Route',
-                    desc:
-                      activeDispatch.stage === 'ON_SITE'
-                        ? 'Arrived at Bin'
-                        : `ETA ~${activeDispatch.etaMins} mins`,
-                    done: true,
-                  },
-                  {
-                    step: '4. Emptied & Verified',
-                    desc:
-                      activeDispatch.stage === 'ON_SITE'
-                        ? 'Clearing waste now'
-                        : 'Awaiting clearance',
-                    done: activeDispatch.stage === 'ON_SITE',
-                  },
-                ].map((s, i) => (
-                  <div
-                    key={i}
-                    className={`p-3.5 rounded-xl border text-xs ${
-                      s.done
-                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-                        : 'bg-slate-50 border-slate-200 text-slate-500'
-                    }`}
-                  >
-                    <p className="font-bold">{s.step}</p>
-                    <p className="mt-0.5 opacity-80">{s.desc}</p>
-                  </div>
-                ))}
+              <form onSubmit={handleOfficerLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Officer ID
+                  </label>
+                  <input
+                    type="text"
+                    value={officerIdInput}
+                    onChange={(e) => setOfficerIdInput(e.target.value)}
+                    placeholder="e.g. AMC-01"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Officer PIN
+                  </label>
+                  <input
+                    type="password"
+                    value={officerPinInput}
+                    onChange={(e) => setOfficerPinInput(e.target.value)}
+                    placeholder="••••"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
+                    required
+                  />
+                </div>
+
+                {officerError && (
+                  <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-3 py-2 rounded-lg">
+                    {officerError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Login as Corporation Officer
+                </button>
+              </form>
+
+              <div className="pt-4 border-t border-slate-100 text-xs text-slate-500">
+                Default Officer: <span className="font-mono font-bold text-slate-800">AMC-01</span> · PIN{' '}
+                <span className="font-mono font-bold text-slate-800">1111</span>
               </div>
             </div>
           ) : (
-            <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <Navigation className="w-5 h-5" />
+            <div className="space-y-6">
+              {/* Officer Profile & Logout Header */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
+                    <Building2 className="w-6 h-6 text-emerald-400" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-bold text-slate-900">
+                        {currentOfficer.name}
+                      </h2>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Officer Active · {currentOfficer.id}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {currentOfficer.designation} · {currentOfficer.ward}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">
-                    No Active Emergency Pickups
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Fleet is on standby. Drivers are auto-dispatched when a connected bin reaches capacity.
-                  </p>
-                </div>
+
+                <button
+                  onClick={handleOfficerLogout}
+                  className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Officer Logout
+                </button>
               </div>
 
-              <button
-                onClick={() => {
-                  setView('dashboard');
-                  setTimeout(handleSimulateFill, 300);
-                }}
-                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer"
-              >
-                Test Auto-Dispatch Workflow
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">
-                    Municipal Sanitation Driver Fleet
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Live vehicle availability & manual dispatch override
-                  </p>
-                </div>
-                <span className="text-xs font-mono text-slate-500">
-                  {drivers.filter((d) => d.status === 'AVAILABLE').length} / {drivers.length}{' '}
-                  Available
-                </span>
-              </div>
-
-              <div className="divide-y divide-slate-100">
-                {drivers.map((drv) => (
-                  <div
-                    key={drv.id}
-                    className="p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-10 h-10 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
-                        {drv.name
-                          .split(' ')
-                          .map((n) => n[0])
-                          .join('')}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-bold text-slate-900">{drv.name}</p>
-                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
-                            {drv.truckNo}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
-                          <span>{drv.zone}</span>
-                          <span className="inline-flex items-center gap-1">
-                            <Phone className="w-3 h-3" />
-                            {drv.phone}
-                          </span>
-                          <span>Trips Completed: {drv.tripsToday}</span>
-                        </div>
-                      </div>
+              {/* Active Dispatch Override Banner */}
+              {activeDispatch && (
+                <div className="bg-white border-2 border-rose-200 rounded-2xl p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                        {activeDispatch.ticketId} · ACTIVE DISPATCH
+                      </span>
+                      <h3 className="text-base font-bold text-slate-900 mt-1">
+                        {activeDispatch.binId} → {activeDispatch.driverName} (
+                        {activeDispatch.truckNo})
+                      </h3>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                          drv.status === 'AVAILABLE'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : drv.status === 'OFF_DUTY'
-                            ? 'bg-slate-100 text-slate-500 border-slate-200'
-                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                        }`}
-                      >
-                        {drv.status === 'AVAILABLE'
-                          ? 'Available'
-                          : drv.status === 'OFF_DUTY'
-                          ? 'Off Duty'
-                          : `Assigned (${drv.assignedBin})`}
-                      </span>
-
-                      {isFull && drv.status === 'AVAILABLE' && (
+                    <div className="flex flex-wrap gap-2">
+                      {activeDispatch.stage === 'EN_ROUTE' && (
                         <button
-                          onClick={() => handleAssignDriver(drv.id)}
-                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1"
+                          onClick={() => handleDispatchStage('ON_SITE')}
+                          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold cursor-pointer"
                         >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          Assign BIN-101
+                          Mark Arrived On-Site
                         </button>
                       )}
+                      <button
+                        onClick={() => handleDispatchStage('COMPLETED')}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Confirm Cleared & Close Ticket
+                      </button>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
+              )}
 
-            <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Completed Pickups</h3>
-                <span className="text-xs font-mono text-slate-400">
-                  {dispatchHistory.length} closed
-                </span>
-              </div>
-
-              <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
-                {dispatchHistory.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500 space-y-1">
-                    <p className="font-semibold text-slate-700">No completed trips yet</p>
-                    <p>Completed bin clearances will appear here with timestamps.</p>
+              {/* Add Driver Form + Fleet Roster */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Add New Sanitation Driver Form */}
+                <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-emerald-600" />
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Add New Sanitation Driver
+                    </h3>
                   </div>
-                ) : (
-                  dispatchHistory.map((item) => (
-                    <div key={item.ticketId} className="p-4 text-xs space-y-1">
-                      <div className="flex items-center justify-between font-bold text-slate-900">
-                        <span>
-                          {item.ticketId} · {item.binId}
-                        </span>
-                        <span className="text-emerald-700 font-semibold">CLEARED</span>
+
+                  <form onSubmit={handleCreateDriver} className="space-y-3 text-xs">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Driver ID *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="DRV-05"
+                          value={newDriver.id}
+                          onChange={(e) =>
+                            setNewDriver({ ...newDriver, id: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                          required
+                        />
                       </div>
-                      <p className="text-slate-600">
-                        Driver: {item.driverName} ({item.truckNo})
-                      </p>
-                      <p className="font-mono text-[11px] text-slate-400">
-                        Closed at{' '}
-                        {new Date(item.completedAt).toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">
+                          Shift PIN *
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="5678"
+                          value={newDriver.pin}
+                          onChange={(e) =>
+                            setNewDriver({ ...newDriver, pin: e.target.value })
+                          }
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Driver Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Mahesh Parmar"
+                        value={newDriver.name}
+                        onChange={(e) =>
+                          setNewDriver({ ...newDriver, name: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Garbage Truck Number *
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="GJ-01-MC-518"
+                        value={newDriver.truckNo}
+                        onChange={(e) =>
+                          setNewDriver({ ...newDriver, truckNo: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Assigned Zone
+                      </label>
+                      <input
+                        type="text"
+                        value={newDriver.zone}
+                        onChange={(e) =>
+                          setNewDriver({ ...newDriver, zone: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Driver Phone
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="+91 98250 63918"
+                        value={newDriver.phone}
+                        onChange={(e) =>
+                          setNewDriver({ ...newDriver, phone: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                      />
+                    </div>
+
+                    {officerError && (
+                      <p className="text-rose-600 font-semibold">{officerError}</p>
+                    )}
+                    {officerSuccess && (
+                      <p className="text-emerald-700 font-semibold">{officerSuccess}</p>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white font-semibold transition cursor-pointer"
+                    >
+                      Add Driver to Fleet
+                    </button>
+                  </form>
+                </div>
+
+                {/* Fleet Drivers List */}
+                <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Sanitation Driver Roster ({drivers.length})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Drivers added by Municipal Officers can log in via the Driver Login tab
                       </p>
                     </div>
-                  ))
-                )}
+                    <span className="text-xs font-mono text-slate-500">
+                      {drivers.filter((d) => d.loggedIn).length} On Duty
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100">
+                    {drivers.map((drv) => (
+                      <div
+                        key={drv.id}
+                        className="p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70"
+                      >
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-10 h-10 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
+                            {drv.name
+                              .split(' ')
+                              .map((n) => n[0])
+                              .join('')}
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-bold text-slate-900">{drv.name}</p>
+                              <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                {drv.id} · {drv.truckNo}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-1">
+                              {drv.zone} · {drv.phone} · Trips: {drv.tripsToday}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                              !drv.loggedIn
+                                ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                : drv.status === 'AVAILABLE'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {!drv.loggedIn
+                              ? 'Logged Out'
+                              : drv.status === 'AVAILABLE'
+                              ? 'On Duty · Available'
+                              : `Assigned (${drv.assignedBin})`}
+                          </span>
+
+                          {isFull && drv.loggedIn && drv.status === 'AVAILABLE' && (
+                            <button
+                              onClick={() => handleAssignDriver(drv.id)}
+                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              Dispatch
+                            </button>
+                          )}
+
+                          <button
+                            onClick={() => handleDeleteDriver(drv.id)}
+                            className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Remove Driver"
+                          >
+                            <Trash className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </main>
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 4: CONNECTED BINS ONLY (NO DUMMY DATA)                       */}
+      {/* VIEW 4: SANITATION DRIVER LOGIN / LOGOUT PORTAL                   */}
+      {/* ================================================================= */}
+      {view === 'driverPortal' && (
+        <main className="max-w-4xl mx-auto px-6 py-10">
+          {!currentDriver ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md mx-auto shadow-sm space-y-6">
+              <div className="space-y-1.5 text-center">
+                <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center mx-auto mb-3">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <h2 className="text-xl font-bold text-slate-900">Driver Shift Login</h2>
+                <p className="text-xs text-slate-500">
+                  Sign in with the Driver ID and PIN issued by your Municipal Corporation Officer.
+                </p>
+              </div>
+
+              <form onSubmit={handleDriverLogin} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Driver ID
+                  </label>
+                  <input
+                    type="text"
+                    value={driverIdInput}
+                    onChange={(e) => setDriverIdInput(e.target.value)}
+                    placeholder="e.g. DRV-02"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    4-Digit Shift PIN
+                  </label>
+                  <input
+                    type="password"
+                    value={driverPinInput}
+                    onChange={(e) => setDriverPinInput(e.target.value)}
+                    placeholder="••••"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
+                    required
+                  />
+                </div>
+
+                {driverError && (
+                  <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 px-3 py-2 rounded-lg">
+                    {driverError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Login & Start Shift
+                </button>
+              </form>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white font-bold text-base flex items-center justify-center">
+                    {currentDriver.name
+                      .split(' ')
+                      .map((n) => n[0])
+                      .join('')}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-bold text-slate-900">
+                        {currentDriver.name}
+                      </h2>
+                      <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        On Duty · Logged In
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                      ID: {currentDriver.id} · Vehicle: {currentDriver.truckNo} ·{' '}
+                      {currentDriver.zone}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleDriverLogout}
+                  className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Driver Logout (End Shift)
+                </button>
+              </div>
+
+              {driverError && (
+                <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
+                  {driverError}
+                </p>
+              )}
+
+              {driverAssignedTask ? (
+                <div className="bg-white border-2 border-rose-300 rounded-2xl p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-bold">
+                      ASSIGNED PICKUP · {driverAssignedTask.ticketId}
+                    </span>
+                    <span className="font-mono text-xs text-rose-700 font-bold">
+                      Stage: {driverAssignedTask.stage}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-900">
+                      {driverAssignedTask.binId} — {driverAssignedTask.location}
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Ultrasonic sensor reported full capacity (&le; 10.0 cm). Proceed to location and clear bin.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    {driverAssignedTask.stage === 'EN_ROUTE' && (
+                      <button
+                        onClick={() => handleDispatchStage('ON_SITE')}
+                        className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition cursor-pointer"
+                      >
+                        I Have Arrived at Dustbin
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleDispatchStage('COMPLETED')}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Mark Dustbin Emptied
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    You Are On Duty — Standby for Dispatch
+                  </h3>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Trips completed today:{' '}
+                    <span className="font-bold text-slate-900">
+                      {currentDriver.tripsToday}
+                    </span>
+                    .
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 5: CONNECTED BINS ONLY (NO DUMMY DATA)                       */}
       {/* ================================================================= */}
       {view === 'analytics' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          {/* Real Runtime Metrics Only */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <p className="text-xs font-medium text-slate-500">Connected ESP32 Bins</p>
@@ -1166,11 +1966,11 @@ export default function App() {
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Available Drivers</p>
+              <p className="text-xs font-medium text-slate-500">Logged-In Drivers</p>
               <p className="text-2xl font-bold text-slate-900 mt-2">
-                {drivers.filter((d) => d.status === 'AVAILABLE').length}
+                {drivers.filter((d) => d.loggedIn).length}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Ready for auto-dispatch</p>
+              <p className="text-xs text-slate-500 mt-1">On-duty shift roster</p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -1182,7 +1982,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* Connected Bins Directory Table */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>

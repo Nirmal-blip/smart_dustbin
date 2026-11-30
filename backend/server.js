@@ -12,15 +12,69 @@ app.use((req, res, next) => {
   const origin = req.headers.origin || req.headers['user-agent'] || 'Unknown';
   console.log(`[${time}] ${req.method} ${req.originalUrl} | Source: ${origin}`);
   if (req.body && Object.keys(req.body).length > 0) {
-    console.log('  ↳ Body:', JSON.stringify(req.body));
+    const safeBody = { ...req.body };
+    if (safeBody.pin) safeBody.pin = '****';
+    console.log('  ↳ Body:', JSON.stringify(safeBody));
   }
   next();
 });
 
 const PORT = process.env.PORT || 8000;
-const ESP32_TIMEOUT_MS = 12000; // 12s without ESP32 heartbeat = disconnected
+const ESP32_TIMEOUT_MS = 12000;
 
-// Primary hardware node state (updated only by real ESP32 or explicit simulator test)
+// -------- HIDDEN SYSTEM ADMIN CREDENTIALS --------
+const SYSTEM_ADMIN = {
+  id: process.env.ADMIN_ID || 'ADMIN-01',
+  pin: process.env.ADMIN_PIN || '9999',
+  name: 'Super System Administrator',
+  role: 'ADMIN',
+};
+
+// -------- MUNICIPAL CORPORATION OFFICERS --------
+let officers = [
+  {
+    id: 'AMC-01',
+    pin: '1111',
+    name: 'Vikramaditya Shah',
+    designation: 'Ward Sanitation Officer',
+    ward: 'Ward 12 · Ahmedabad Municipal Corp',
+    phone: '+91 98250 10011',
+    loggedIn: false,
+    createdBy: 'ADMIN-01',
+  },
+];
+
+// -------- SANITATION DRIVERS --------
+let drivers = [
+  {
+    id: 'DRV-01',
+    pin: '1234',
+    name: 'Ramesh Patel',
+    truckNo: 'GJ-01-MC-409',
+    phone: '+91 98250 41209',
+    zone: 'Ward 12 · Sector 4',
+    status: 'AVAILABLE',
+    loggedIn: true,
+    assignedBin: null,
+    tripsToday: 0,
+    createdBy: 'AMC-01',
+  },
+  {
+    id: 'DRV-02',
+    pin: '2345',
+    name: 'Suresh Chauhan',
+    truckNo: 'GJ-01-MC-214',
+    phone: '+91 98250 77814',
+    zone: 'Ward 12 · Station East',
+    status: 'OFF_DUTY',
+    loggedIn: false,
+    assignedBin: null,
+    tripsToday: 0,
+    createdBy: 'AMC-01',
+  },
+];
+
+// -------- CONNECTED HARDWARE NODES --------
 const hardwareNodes = {
   'BIN-101': {
     binId: 'BIN-101',
@@ -34,49 +88,6 @@ const hardwareNodes = {
     lastEsp32Ping: 0,
   },
 };
-
-let drivers = [
-  {
-    id: 'DRV-01',
-    name: 'Ramesh Patel',
-    truckNo: 'GJ-01-MC-409',
-    phone: '+91 98250 41209',
-    zone: 'Ward 12 · Sector 4',
-    status: 'AVAILABLE',
-    assignedBin: null,
-    tripsToday: 0,
-  },
-  {
-    id: 'DRV-02',
-    name: 'Suresh Chauhan',
-    truckNo: 'GJ-01-MC-214',
-    phone: '+91 98250 77814',
-    zone: 'Ward 12 · Station East',
-    status: 'AVAILABLE',
-    assignedBin: null,
-    tripsToday: 0,
-  },
-  {
-    id: 'DRV-03',
-    name: 'Mahesh Parmar',
-    truckNo: 'GJ-01-MC-518',
-    phone: '+91 98250 63918',
-    zone: 'Ward 11 · Central Market',
-    status: 'AVAILABLE',
-    assignedBin: null,
-    tripsToday: 0,
-  },
-  {
-    id: 'DRV-04',
-    name: 'Kiran Solanki',
-    truckNo: 'GJ-01-MC-103',
-    phone: '+91 98250 90103',
-    zone: 'Ward 12 · Civic West',
-    status: 'OFF_DUTY',
-    assignedBin: null,
-    tripsToday: 0,
-  },
-];
 
 let activeDispatch = null;
 let dispatchHistory = [];
@@ -99,6 +110,14 @@ function serializeNode(node) {
   };
 }
 
+function sanitizeDrivers() {
+  return drivers.map(({ pin, ...rest }) => rest);
+}
+
+function sanitizeOfficers() {
+  return officers.map(({ pin, ...rest }) => rest);
+}
+
 function getPayload() {
   const allNodes = Object.values(hardwareNodes).map(serializeNode);
   const connectedBins = allNodes.filter((n) => n.esp32Connected);
@@ -106,8 +125,9 @@ function getPayload() {
 
   return {
     bin: primaryBin,
-    connectedBins, // ONLY bins with live ESP32 heartbeats
-    drivers,
+    connectedBins,
+    officers: sanitizeOfficers(),
+    drivers: sanitizeDrivers(),
     activeDispatch,
     dispatchHistory,
     logs: alertLogs,
@@ -119,7 +139,262 @@ app.get('/api/bin', (req, res) => {
   res.json(getPayload());
 });
 
-// -------- POST TELEMETRY UPDATE (ESP32 OR SIMULATOR) --------
+// =========================================================================
+// 1. HIDDEN ADMIN AUTH & OFFICER MANAGEMENT
+// =========================================================================
+app.post('/api/admin/login', (req, res) => {
+  const { adminId, pin } = req.body;
+  if (
+    String(adminId || '').trim().toUpperCase() !== SYSTEM_ADMIN.id.toUpperCase() ||
+    String(pin || '').trim() !== SYSTEM_ADMIN.pin
+  ) {
+    return res.status(401).json({ error: 'Invalid Administrator ID or PIN' });
+  }
+
+  res.json({
+    success: true,
+    admin: { id: SYSTEM_ADMIN.id, name: SYSTEM_ADMIN.name, role: 'ADMIN' },
+    ...getPayload(),
+  });
+});
+
+app.post('/api/admin/officers', (req, res) => {
+  const { adminId, adminPin, id, name, designation, ward, phone, pin } = req.body;
+
+  if (
+    String(adminId || '').trim().toUpperCase() !== SYSTEM_ADMIN.id.toUpperCase() ||
+    String(adminPin || '').trim() !== SYSTEM_ADMIN.pin
+  ) {
+    return res.status(403).json({ error: 'Unauthorized Admin credentials' });
+  }
+
+  const cleanId = String(id || '').trim().toUpperCase();
+  const cleanName = String(name || '').trim();
+  const cleanPin = String(pin || '').trim();
+
+  if (!cleanId || !cleanName || !cleanPin) {
+    return res.status(400).json({ error: 'Officer ID, Name, and PIN are required' });
+  }
+  if (officers.some((o) => o.id.toUpperCase() === cleanId)) {
+    return res.status(409).json({ error: `Officer ID ${cleanId} already exists` });
+  }
+
+  const newOfficer = {
+    id: cleanId,
+    pin: cleanPin,
+    name: cleanName,
+    designation: String(designation || 'Municipal Sanitation Officer').trim(),
+    ward: String(ward || 'Ward 12 · Ahmedabad').trim(),
+    phone: String(phone || '+91 98250 00000').trim(),
+    loggedIn: false,
+    createdBy: SYSTEM_ADMIN.id,
+  };
+
+  officers.push(newOfficer);
+
+  alertLogs.unshift({
+    id: Date.now(),
+    binId: 'ADMIN',
+    type: 'RESET',
+    message: `Admin registered Municipal Officer ${newOfficer.name} (${newOfficer.id})`,
+    timestamp: new Date().toISOString(),
+  });
+
+  res.json({ success: true, ...getPayload() });
+});
+
+app.delete('/api/admin/officers/:officerId', (req, res) => {
+  const { adminId, adminPin } = req.body || {};
+  if (
+    String(adminId || '').trim().toUpperCase() !== SYSTEM_ADMIN.id.toUpperCase() ||
+    String(adminPin || '').trim() !== SYSTEM_ADMIN.pin
+  ) {
+    return res.status(403).json({ error: 'Unauthorized Admin credentials' });
+  }
+
+  const targetId = req.params.officerId.toUpperCase();
+  officers = officers.filter((o) => o.id.toUpperCase() !== targetId);
+  res.json({ success: true, ...getPayload() });
+});
+
+// =========================================================================
+// 2. MUNICIPAL CORPORATION OFFICER AUTH & DRIVER MANAGEMENT
+// =========================================================================
+app.post('/api/officer/login', (req, res) => {
+  const { officerId, pin } = req.body;
+  const officer = officers.find(
+    (o) => o.id.toUpperCase() === String(officerId || '').trim().toUpperCase()
+  );
+
+  if (!officer || officer.pin !== String(pin || '').trim()) {
+    return res.status(401).json({ error: 'Invalid Municipal Officer ID or PIN' });
+  }
+
+  officer.loggedIn = true;
+
+  alertLogs.unshift({
+    id: Date.now(),
+    binId: 'OFFICER',
+    type: 'RESET',
+    message: `Officer ${officer.name} (${officer.id}) logged into Control Room`,
+    timestamp: new Date().toISOString(),
+  });
+
+  const { pin: _hidden, ...safeOfficer } = officer;
+  res.json({ success: true, officer: safeOfficer, ...getPayload() });
+});
+
+app.post('/api/officer/logout', (req, res) => {
+  const { officerId } = req.body;
+  const officer = officers.find(
+    (o) => o.id.toUpperCase() === String(officerId || '').trim().toUpperCase()
+  );
+
+  if (officer) {
+    officer.loggedIn = false;
+    alertLogs.unshift({
+      id: Date.now(),
+      binId: 'OFFICER',
+      type: 'RESET',
+      message: `Officer ${officer.name} (${officer.id}) logged out`,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  res.json({ success: true, ...getPayload() });
+});
+
+// Municipal Officer adds a new Driver
+app.post('/api/officer/drivers', (req, res) => {
+  const { officerId, id, name, truckNo, phone, zone, pin } = req.body;
+  const officer = officers.find(
+    (o) => o.id.toUpperCase() === String(officerId || '').trim().toUpperCase()
+  );
+
+  if (!officer || !officer.loggedIn) {
+    return res.status(403).json({ error: 'Only logged-in Municipal Officers can add drivers' });
+  }
+
+  const cleanId = String(id || '').trim().toUpperCase();
+  const cleanName = String(name || '').trim();
+  const cleanTruck = String(truckNo || '').trim().toUpperCase();
+  const cleanPin = String(pin || '').trim();
+
+  if (!cleanId || !cleanName || !cleanTruck || !cleanPin) {
+    return res.status(400).json({ error: 'Driver ID, Name, Truck No, and PIN are required' });
+  }
+  if (drivers.some((d) => d.id.toUpperCase() === cleanId)) {
+    return res.status(409).json({ error: `Driver ID ${cleanId} already exists` });
+  }
+
+  const newDriver = {
+    id: cleanId,
+    pin: cleanPin,
+    name: cleanName,
+    truckNo: cleanTruck,
+    phone: String(phone || '+91 98250 00000').trim(),
+    zone: String(zone || officer.ward).trim(),
+    status: 'OFF_DUTY',
+    loggedIn: false,
+    assignedBin: null,
+    tripsToday: 0,
+    createdBy: officer.id,
+  };
+
+  drivers.push(newDriver);
+
+  alertLogs.unshift({
+    id: Date.now(),
+    binId: 'FLEET',
+    type: 'RESET',
+    message: `Officer ${officer.name} added Driver ${newDriver.name} (${newDriver.id} · ${newDriver.truckNo})`,
+    timestamp: new Date().toISOString(),
+  });
+
+  res.json({ success: true, ...getPayload() });
+});
+
+app.delete('/api/officer/drivers/:driverId', (req, res) => {
+  const { officerId } = req.body || {};
+  const officer = officers.find(
+    (o) => o.id.toUpperCase() === String(officerId || '').trim().toUpperCase()
+  );
+
+  if (!officer || !officer.loggedIn) {
+    return res.status(403).json({ error: 'Only logged-in Municipal Officers can remove drivers' });
+  }
+
+  const targetId = req.params.driverId.toUpperCase();
+  if (activeDispatch && activeDispatch.driverId.toUpperCase() === targetId) {
+    return res.status(400).json({ error: 'Cannot remove a driver with an active dispatch' });
+  }
+
+  drivers = drivers.filter((d) => d.id.toUpperCase() !== targetId);
+  res.json({ success: true, ...getPayload() });
+});
+
+// =========================================================================
+// 3. SANITATION DRIVER LOGIN & LOGOUT
+// =========================================================================
+app.post('/api/driver/login', (req, res) => {
+  const { driverId, pin } = req.body;
+  const driver = drivers.find(
+    (d) => d.id.toUpperCase() === String(driverId || '').trim().toUpperCase()
+  );
+
+  if (!driver || driver.pin !== String(pin || '').trim()) {
+    return res.status(401).json({ error: 'Invalid Driver ID or PIN' });
+  }
+
+  driver.loggedIn = true;
+  if (driver.status === 'OFF_DUTY') {
+    driver.status = 'AVAILABLE';
+  }
+
+  alertLogs.unshift({
+    id: Date.now(),
+    binId: 'FLEET',
+    type: 'RESET',
+    message: `Driver ${driver.name} (${driver.truckNo}) logged in — On Duty`,
+    timestamp: new Date().toISOString(),
+  });
+
+  const { pin: _hidden, ...safeDriver } = driver;
+  res.json({ success: true, driver: safeDriver, ...getPayload() });
+});
+
+app.post('/api/driver/logout', (req, res) => {
+  const { driverId } = req.body;
+  const driver = drivers.find((d) => d.id === driverId);
+
+  if (!driver) {
+    return res.status(404).json({ error: 'Driver not found' });
+  }
+
+  if (activeDispatch && activeDispatch.driverId === driver.id) {
+    return res.status(400).json({
+      error: 'Complete your active pickup dispatch before logging out',
+    });
+  }
+
+  driver.loggedIn = false;
+  driver.status = 'OFF_DUTY';
+  driver.assignedBin = null;
+
+  alertLogs.unshift({
+    id: Date.now(),
+    binId: 'FLEET',
+    type: 'RESET',
+    message: `Driver ${driver.name} (${driver.truckNo}) logged out — Off Duty`,
+    timestamp: new Date().toISOString(),
+  });
+
+  res.json({ success: true, ...getPayload() });
+});
+
+// =========================================================================
+// 4. TELEMETRY & DISPATCH WORKFLOW
+// =========================================================================
 app.post('/api/bin/update', (req, res) => {
   const { binId = 'BIN-101', isFull, distanceCm, source, location } = req.body;
 
@@ -127,9 +402,8 @@ app.post('/api/bin/update', (req, res) => {
     return res.status(400).json({ error: 'isFull must be a boolean' });
   }
 
-  // Register node dynamically if a new real ESP32 binId connects
-  if (!hardwareNodes[binId]) {
-    hardwareNodes[binId] = {
+  if (source !== 'simulator') {
+    hardwareNodes[binId] = hardwareNodes[binId] || {
       binId,
       location: location || `Registered Node — ${binId}`,
       coordinates: { lat: 23.0225, lng: 72.5714 },
@@ -140,15 +414,10 @@ app.post('/api/bin/update', (req, res) => {
       lastUpdated: null,
       lastEsp32Ping: 0,
     };
+    hardwareNodes[binId].lastEsp32Ping = Date.now();
   }
 
-  const node = hardwareNodes[binId];
-
-  // Only count hardware heartbeat when request comes from actual ESP32 hardware
-  if (source !== 'simulator') {
-    node.lastEsp32Ping = Date.now();
-  }
-
+  const node = hardwareNodes[binId] || hardwareNodes['BIN-101'];
   const wasAlreadyFull = node.status === 'FULL';
 
   node.status = isFull ? 'FULL' : 'AVAILABLE';
@@ -157,13 +426,10 @@ app.post('/api/bin/update', (req, res) => {
   node.redLed = isFull;
   node.lastUpdated = new Date().toISOString();
 
-  console.log(
-    `  ↳ STATE UPDATED: ${node.binId} = ${node.status} (${node.distanceCm} cm) [source=${source || 'esp32'}]`
-  );
-
-  // 1. BIN BECAME FULL -> AUTO-ASSIGN NEAREST AVAILABLE DRIVER
   if (isFull && !wasAlreadyFull) {
-    const availableDriver = drivers.find((d) => d.status === 'AVAILABLE');
+    const availableDriver = drivers.find(
+      (d) => d.loggedIn && d.status === 'AVAILABLE'
+    );
 
     if (availableDriver) {
       availableDriver.status = 'DISPATCHED';
@@ -188,17 +454,15 @@ app.post('/api/bin/update', (req, res) => {
       binId: node.binId,
       type: 'FULL_ALERT',
       message: availableDriver
-        ? `${node.binId} full (${node.distanceCm} cm) — Auto-dispatched ${availableDriver.name} (${availableDriver.truckNo})`
-        : `${node.binId} full (${node.distanceCm} cm) — Waiting for available driver`,
+        ? `${node.binId} full (${node.distanceCm} cm) — Dispatched ${availableDriver.name} (${availableDriver.truckNo})`
+        : `${node.binId} full (${node.distanceCm} cm) — No logged-in drivers available`,
       timestamp: new Date().toISOString(),
     });
-  }
-  // 2. BIN EMPTIED -> CLOSE ACTIVE DISPATCH TICKET & FREE DRIVER
-  else if (!isFull && wasAlreadyFull) {
+  } else if (!isFull && wasAlreadyFull) {
     if (activeDispatch && activeDispatch.binId === node.binId) {
       const assignedDrv = drivers.find((d) => d.id === activeDispatch.driverId);
       if (assignedDrv) {
-        assignedDrv.status = 'AVAILABLE';
+        assignedDrv.status = assignedDrv.loggedIn ? 'AVAILABLE' : 'OFF_DUTY';
         assignedDrv.assignedBin = null;
         assignedDrv.tripsToday += 1;
       }
@@ -223,7 +487,6 @@ app.post('/api/bin/update', (req, res) => {
   res.json({ success: true, ...getPayload() });
 });
 
-// -------- MANUAL DRIVER ASSIGNMENT / RE-ASSIGNMENT --------
 app.post('/api/dispatch/assign', (req, res) => {
   const { driverId } = req.body;
   const targetDriver = drivers.find((d) => d.id === driverId);
@@ -232,11 +495,14 @@ app.post('/api/dispatch/assign', (req, res) => {
   if (!targetDriver) {
     return res.status(404).json({ error: 'Driver not found' });
   }
+  if (!targetDriver.loggedIn) {
+    return res.status(400).json({ error: 'Driver is currently logged out' });
+  }
 
   if (activeDispatch && activeDispatch.driverId !== driverId) {
     const prevDriver = drivers.find((d) => d.id === activeDispatch.driverId);
     if (prevDriver) {
-      prevDriver.status = 'AVAILABLE';
+      prevDriver.status = prevDriver.loggedIn ? 'AVAILABLE' : 'OFF_DUTY';
       prevDriver.assignedBin = null;
     }
   }
@@ -261,14 +527,13 @@ app.post('/api/dispatch/assign', (req, res) => {
     id: Date.now(),
     binId: node.binId,
     type: 'FULL_ALERT',
-    message: `Control Room assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${node.binId}`,
+    message: `Assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${node.binId}`,
     timestamp: new Date().toISOString(),
   });
 
   res.json({ success: true, ...getPayload() });
 });
 
-// -------- ADVANCE DISPATCH STAGE --------
 app.post('/api/dispatch/stage', (req, res) => {
   const { stage } = req.body;
   if (!activeDispatch) {
@@ -284,7 +549,7 @@ app.post('/api/dispatch/stage', (req, res) => {
     if (assignedDrv) assignedDrv.status = 'ON_SITE';
   } else if (stage === 'COMPLETED') {
     if (assignedDrv) {
-      assignedDrv.status = 'AVAILABLE';
+      assignedDrv.status = assignedDrv.loggedIn ? 'AVAILABLE' : 'OFF_DUTY';
       assignedDrv.assignedBin = null;
       assignedDrv.tripsToday += 1;
     }
@@ -306,7 +571,7 @@ app.post('/api/dispatch/stage', (req, res) => {
       id: Date.now(),
       binId: node.binId,
       type: 'RESET',
-      message: `Driver completed pickup & cleared ${node.binId}`,
+      message: `Driver ${assignedDrv?.name || ''} cleared ${node.binId}`,
       timestamp: new Date().toISOString(),
     });
   }
