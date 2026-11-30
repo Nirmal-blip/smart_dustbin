@@ -20,9 +20,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const API_BASE =
-  import.meta.env.VITE_API_BASE ||
-  'https://smart-dustbin-dlas.onrender.com/api/bin';
+const API_BASE = '/api/bin';
 
 const BIN_HEIGHT_CM = 40.0;
 const FULL_THRESHOLD_CM = 10.0;

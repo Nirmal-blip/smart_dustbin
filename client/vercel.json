@@ -1,0 +1,8 @@
+{
+    "rewrites": [
+      {
+        "source": "/api/:path*",
+        "destination": "https://smart-dustbin-dlas.onrender.com/api/:path*"
+      }
+    ]
+  }
