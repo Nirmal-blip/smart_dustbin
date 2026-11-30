@@ -19,17 +19,20 @@ app.use((req, res, next) => {
 
 const PORT = process.env.PORT || 8000;
 const ESP32_TIMEOUT_MS = 12000; // 12s without ESP32 heartbeat = disconnected
-let lastEsp32Ping = 0;
 
-let dustbinState = {
-  binId: 'BIN-101',
-  location: 'Sector 4 — Community Square, Ahmedabad',
-  coordinates: { lat: 23.0225, lng: 72.5714 },
-  status: 'AVAILABLE',
-  distanceCm: 30.0,
-  greenLed: true,
-  redLed: false,
-  lastUpdated: new Date().toISOString(),
+// Primary hardware node state (updated only by real ESP32 or explicit simulator test)
+const hardwareNodes = {
+  'BIN-101': {
+    binId: 'BIN-101',
+    location: 'Sector 4 — Community Square, Ahmedabad',
+    coordinates: { lat: 23.0225, lng: 72.5714 },
+    status: 'AVAILABLE',
+    distanceCm: null,
+    greenLed: true,
+    redLed: false,
+    lastUpdated: null,
+    lastEsp32Ping: 0,
+  },
 };
 
 let drivers = [
@@ -39,9 +42,9 @@ let drivers = [
     truckNo: 'GJ-01-MC-409',
     phone: '+91 98250 41209',
     zone: 'Ward 12 · Sector 4',
-    status: 'AVAILABLE', // 'AVAILABLE' | 'DISPATCHED' | 'ON_SITE'
+    status: 'AVAILABLE',
     assignedBin: null,
-    tripsToday: 4,
+    tripsToday: 0,
   },
   {
     id: 'DRV-02',
@@ -51,7 +54,7 @@ let drivers = [
     zone: 'Ward 12 · Station East',
     status: 'AVAILABLE',
     assignedBin: null,
-    tripsToday: 3,
+    tripsToday: 0,
   },
   {
     id: 'DRV-03',
@@ -61,7 +64,7 @@ let drivers = [
     zone: 'Ward 11 · Central Market',
     status: 'AVAILABLE',
     assignedBin: null,
-    tripsToday: 5,
+    tripsToday: 0,
   },
   {
     id: 'DRV-04',
@@ -71,7 +74,7 @@ let drivers = [
     zone: 'Ward 12 · Civic West',
     status: 'OFF_DUTY',
     assignedBin: null,
-    tripsToday: 2,
+    tripsToday: 0,
   },
 ];
 
@@ -79,15 +82,31 @@ let activeDispatch = null;
 let dispatchHistory = [];
 let alertLogs = [];
 
-function getPayload() {
+function serializeNode(node) {
   const esp32Connected =
-    lastEsp32Ping > 0 && Date.now() - lastEsp32Ping <= ESP32_TIMEOUT_MS;
+    node.lastEsp32Ping > 0 && Date.now() - node.lastEsp32Ping <= ESP32_TIMEOUT_MS;
 
   return {
-    bin: {
-      ...dustbinState,
-      esp32Connected,
-    },
+    binId: node.binId,
+    location: node.location,
+    coordinates: node.coordinates,
+    status: node.status,
+    distanceCm: node.distanceCm,
+    greenLed: node.greenLed,
+    redLed: node.redLed,
+    lastUpdated: node.lastUpdated,
+    esp32Connected,
+  };
+}
+
+function getPayload() {
+  const allNodes = Object.values(hardwareNodes).map(serializeNode);
+  const connectedBins = allNodes.filter((n) => n.esp32Connected);
+  const primaryBin = serializeNode(hardwareNodes['BIN-101']);
+
+  return {
+    bin: primaryBin,
+    connectedBins, // ONLY bins with live ESP32 heartbeats
     drivers,
     activeDispatch,
     dispatchHistory,
@@ -102,30 +121,44 @@ app.get('/api/bin', (req, res) => {
 
 // -------- POST TELEMETRY UPDATE (ESP32 OR SIMULATOR) --------
 app.post('/api/bin/update', (req, res) => {
-  const { binId, isFull, distanceCm, source } = req.body;
+  const { binId = 'BIN-101', isFull, distanceCm, source, location } = req.body;
 
   if (typeof isFull !== 'boolean') {
     return res.status(400).json({ error: 'isFull must be a boolean' });
   }
 
-  if (source !== 'simulator') {
-    lastEsp32Ping = Date.now();
+  // Register node dynamically if a new real ESP32 binId connects
+  if (!hardwareNodes[binId]) {
+    hardwareNodes[binId] = {
+      binId,
+      location: location || `Registered Node — ${binId}`,
+      coordinates: { lat: 23.0225, lng: 72.5714 },
+      status: 'AVAILABLE',
+      distanceCm: null,
+      greenLed: true,
+      redLed: false,
+      lastUpdated: null,
+      lastEsp32Ping: 0,
+    };
   }
 
-  const wasAlreadyFull = dustbinState.status === 'FULL';
+  const node = hardwareNodes[binId];
 
-  dustbinState = {
-    ...dustbinState,
-    binId: binId || dustbinState.binId,
-    status: isFull ? 'FULL' : 'AVAILABLE',
-    distanceCm: typeof distanceCm === 'number' ? distanceCm : dustbinState.distanceCm,
-    greenLed: !isFull,
-    redLed: isFull,
-    lastUpdated: new Date().toISOString(),
-  };
+  // Only count hardware heartbeat when request comes from actual ESP32 hardware
+  if (source !== 'simulator') {
+    node.lastEsp32Ping = Date.now();
+  }
+
+  const wasAlreadyFull = node.status === 'FULL';
+
+  node.status = isFull ? 'FULL' : 'AVAILABLE';
+  if (typeof distanceCm === 'number') node.distanceCm = distanceCm;
+  node.greenLed = !isFull;
+  node.redLed = isFull;
+  node.lastUpdated = new Date().toISOString();
 
   console.log(
-    `  ↳ STATE UPDATED: ${dustbinState.binId} = ${dustbinState.status} (${dustbinState.distanceCm} cm)`
+    `  ↳ STATE UPDATED: ${node.binId} = ${node.status} (${node.distanceCm} cm) [source=${source || 'esp32'}]`
   );
 
   // 1. BIN BECAME FULL -> AUTO-ASSIGN NEAREST AVAILABLE DRIVER
@@ -134,17 +167,17 @@ app.post('/api/bin/update', (req, res) => {
 
     if (availableDriver) {
       availableDriver.status = 'DISPATCHED';
-      availableDriver.assignedBin = dustbinState.binId;
+      availableDriver.assignedBin = node.binId;
 
       activeDispatch = {
         ticketId: `DSP-${Math.floor(1000 + Math.random() * 9000)}`,
-        binId: dustbinState.binId,
-        location: dustbinState.location,
+        binId: node.binId,
+        location: node.location,
         driverId: availableDriver.id,
         driverName: availableDriver.name,
         truckNo: availableDriver.truckNo,
         phone: availableDriver.phone,
-        stage: 'EN_ROUTE', // 'ASSIGNED' | 'EN_ROUTE' | 'ON_SITE' | 'COMPLETED'
+        stage: 'EN_ROUTE',
         etaMins: 8,
         createdAt: new Date().toISOString(),
       };
@@ -152,17 +185,17 @@ app.post('/api/bin/update', (req, res) => {
 
     alertLogs.unshift({
       id: Date.now(),
-      binId: dustbinState.binId,
+      binId: node.binId,
       type: 'FULL_ALERT',
       message: availableDriver
-        ? `${dustbinState.binId} full (${dustbinState.distanceCm} cm) — Auto-dispatched ${availableDriver.name} (${availableDriver.truckNo})`
-        : `${dustbinState.binId} full (${dustbinState.distanceCm} cm) — Waiting for available driver`,
+        ? `${node.binId} full (${node.distanceCm} cm) — Auto-dispatched ${availableDriver.name} (${availableDriver.truckNo})`
+        : `${node.binId} full (${node.distanceCm} cm) — Waiting for available driver`,
       timestamp: new Date().toISOString(),
     });
   }
   // 2. BIN EMPTIED -> CLOSE ACTIVE DISPATCH TICKET & FREE DRIVER
   else if (!isFull && wasAlreadyFull) {
-    if (activeDispatch) {
+    if (activeDispatch && activeDispatch.binId === node.binId) {
       const assignedDrv = drivers.find((d) => d.id === activeDispatch.driverId);
       if (assignedDrv) {
         assignedDrv.status = 'AVAILABLE';
@@ -180,9 +213,9 @@ app.post('/api/bin/update', (req, res) => {
 
     alertLogs.unshift({
       id: Date.now(),
-      binId: dustbinState.binId,
+      binId: node.binId,
       type: 'RESET',
-      message: `${dustbinState.binId} emptied & verified clear`,
+      message: `${node.binId} emptied & verified clear`,
       timestamp: new Date().toISOString(),
     });
   }
@@ -194,12 +227,12 @@ app.post('/api/bin/update', (req, res) => {
 app.post('/api/dispatch/assign', (req, res) => {
   const { driverId } = req.body;
   const targetDriver = drivers.find((d) => d.id === driverId);
+  const node = hardwareNodes['BIN-101'];
 
   if (!targetDriver) {
     return res.status(404).json({ error: 'Driver not found' });
   }
 
-  // Free previous driver if re-assigning
   if (activeDispatch && activeDispatch.driverId !== driverId) {
     const prevDriver = drivers.find((d) => d.id === activeDispatch.driverId);
     if (prevDriver) {
@@ -209,12 +242,12 @@ app.post('/api/dispatch/assign', (req, res) => {
   }
 
   targetDriver.status = 'DISPATCHED';
-  targetDriver.assignedBin = dustbinState.binId;
+  targetDriver.assignedBin = node.binId;
 
   activeDispatch = {
     ticketId: activeDispatch?.ticketId || `DSP-${Math.floor(1000 + Math.random() * 9000)}`,
-    binId: dustbinState.binId,
-    location: dustbinState.location,
+    binId: node.binId,
+    location: node.location,
     driverId: targetDriver.id,
     driverName: targetDriver.name,
     truckNo: targetDriver.truckNo,
@@ -226,16 +259,16 @@ app.post('/api/dispatch/assign', (req, res) => {
 
   alertLogs.unshift({
     id: Date.now(),
-    binId: dustbinState.binId,
+    binId: node.binId,
     type: 'FULL_ALERT',
-    message: `Control Room assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${dustbinState.binId}`,
+    message: `Control Room assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${node.binId}`,
     timestamp: new Date().toISOString(),
   });
 
   res.json({ success: true, ...getPayload() });
 });
 
-// -------- ADVANCE DISPATCH STAGE (EN_ROUTE -> ON_SITE -> COMPLETED) --------
+// -------- ADVANCE DISPATCH STAGE --------
 app.post('/api/dispatch/stage', (req, res) => {
   const { stage } = req.body;
   if (!activeDispatch) {
@@ -243,6 +276,7 @@ app.post('/api/dispatch/stage', (req, res) => {
   }
 
   const assignedDrv = drivers.find((d) => d.id === activeDispatch.driverId);
+  const node = hardwareNodes[activeDispatch.binId] || hardwareNodes['BIN-101'];
 
   if (stage === 'ON_SITE') {
     activeDispatch.stage = 'ON_SITE';
@@ -262,20 +296,17 @@ app.post('/api/dispatch/stage', (req, res) => {
     });
     activeDispatch = null;
 
-    dustbinState = {
-      ...dustbinState,
-      status: 'AVAILABLE',
-      distanceCm: 32.0,
-      greenLed: true,
-      redLed: false,
-      lastUpdated: new Date().toISOString(),
-    };
+    node.status = 'AVAILABLE';
+    node.distanceCm = 32.0;
+    node.greenLed = true;
+    node.redLed = false;
+    node.lastUpdated = new Date().toISOString();
 
     alertLogs.unshift({
       id: Date.now(),
-      binId: dustbinState.binId,
+      binId: node.binId,
       type: 'RESET',
-      message: `Driver completed pickup & cleared ${dustbinState.binId}`,
+      message: `Driver completed pickup & cleared ${node.binId}`,
       timestamp: new Date().toISOString(),
     });
   }

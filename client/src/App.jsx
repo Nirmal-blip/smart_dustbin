@@ -30,56 +30,22 @@ const API_BASE = '/api/bin';
 const BIN_HEIGHT_CM = 40.0;
 const FULL_THRESHOLD_CM = 10.0;
 
-const WARD_BINS = [
-  {
-    id: 'BIN-102',
-    name: 'Station Road East',
-    ward: 'Ward 12',
-    x: 74,
-    y: 28,
-    fill: 42,
-    distanceCm: 23.2,
-    connected: true,
-    lastCleared: '2h ago',
-  },
-  {
-    id: 'BIN-103',
-    name: 'Central Market North',
-    ward: 'Ward 11',
-    x: 24,
-    y: 25,
-    fill: 65,
-    distanceCm: 14.0,
-    connected: true,
-    lastCleared: '4h ago',
-  },
-  {
-    id: 'BIN-104',
-    name: 'Civic Center West',
-    ward: 'Ward 12',
-    x: 22,
-    y: 74,
-    fill: 20,
-    distanceCm: 32.0,
-    connected: true,
-    lastCleared: '1h ago',
-  },
-];
-
 export default function App() {
   const [view, setView] = useState('home'); // 'home' | 'dashboard' | 'dispatch' | 'analytics'
   const [bin, setBin] = useState(null);
+  const [connectedBins, setConnectedBins] = useState([]);
   const [drivers, setDrivers] = useState([]);
   const [activeDispatch, setActiveDispatch] = useState(null);
   const [dispatchHistory, setDispatchHistory] = useState([]);
   const [logs, setLogs] = useState([]);
   const [backendOnline, setBackendOnline] = useState(false);
   const [verifyingSeconds, setVerifyingSeconds] = useState(0);
-  const [binFilter, setBinFilter] = useState('ALL'); // 'ALL' | 'CRITICAL' | 'OFFLINE'
+  const [binFilter, setBinFilter] = useState('ALL'); // 'ALL' | 'CRITICAL'
   const timerRef = useRef(null);
 
   const syncPayload = (data) => {
     if (data.bin) setBin(data.bin);
+    setConnectedBins(Array.isArray(data.connectedBins) ? data.connectedBins : []);
     if (data.drivers) setDrivers(data.drivers);
     setActiveDispatch(data.activeDispatch || null);
     if (data.dispatchHistory) setDispatchHistory(data.dispatchHistory);
@@ -180,35 +146,24 @@ export default function App() {
 
   const isFull = bin?.status === 'FULL';
   const esp32Connected = Boolean(bin?.esp32Connected);
-  const distanceCm =
-    typeof bin?.distanceCm === 'number' ? bin.distanceCm : isFull ? 8.0 : 30.0;
+  const hasRealDistance = typeof bin?.distanceCm === 'number';
+  const distanceCm = hasRealDistance ? bin.distanceCm : 0;
 
-  const fillPercent = isFull
-    ? 100
-    : Math.min(
-        95,
-        Math.max(10, Math.round(((BIN_HEIGHT_CM - distanceCm) / BIN_HEIGHT_CM) * 100))
-      );
+  const calcFillPercent = (node) => {
+    if (node.status === 'FULL') return 100;
+    if (typeof node.distanceCm !== 'number') return 0;
+    return Math.min(
+      95,
+      Math.max(10, Math.round(((BIN_HEIGHT_CM - node.distanceCm) / BIN_HEIGHT_CM) * 100))
+    );
+  };
 
+  const fillPercent = bin ? calcFillPercent(bin) : 0;
   const alertCount = logs.filter((l) => l.type === 'FULL_ALERT').length;
 
-  const allInventoryBins = [
-    {
-      id: bin?.binId || 'BIN-101',
-      name: bin?.location || 'Sector 4 — Community Square',
-      ward: 'Ward 12 (Live ESP32)',
-      fill: esp32Connected ? fillPercent : 0,
-      distanceCm,
-      connected: esp32Connected,
-      isFull,
-      lastCleared: activeDispatch ? 'Pickup En Route' : 'Live Telemetry',
-    },
-    ...WARD_BINS.map((b) => ({ ...b, isFull: b.fill >= 90 })),
-  ];
-
-  const filteredBins = allInventoryBins.filter((item) => {
-    if (binFilter === 'CRITICAL') return item.isFull;
-    if (binFilter === 'OFFLINE') return !item.connected;
+  // Filter ONLY live connected bins (no dummy bins)
+  const filteredConnectedBins = connectedBins.filter((item) => {
+    if (binFilter === 'CRITICAL') return item.status === 'FULL';
     return true;
   });
 
@@ -290,7 +245,7 @@ export default function App() {
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5" />
-              Bins & Analytics
+              Connected Bins ({connectedBins.length})
             </button>
           </nav>
 
@@ -317,7 +272,7 @@ export default function App() {
               {!backendOnline
                 ? 'Connecting to Render...'
                 : esp32Connected
-                ? 'ESP32 Connected'
+                ? `ESP32 Connected (${connectedBins.length} Live)`
                 : 'Dustbin Data Not Connected'}
             </div>
           </div>
@@ -356,7 +311,7 @@ export default function App() {
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and automated driver dispatch—eliminating overflowing public bins and unnecessary collection rounds.
+                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and automated driver dispatch—tracking only live connected hardware nodes in real time.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -387,8 +342,10 @@ export default function App() {
                     <p className="text-xs text-slate-500 mt-0.5">False-Alarm Filter</p>
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-slate-900">Auto-Assign</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Driver Fleet Dispatch</p>
+                    <p className="text-xl font-bold text-slate-900">
+                      {connectedBins.length} Live
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">Connected Nodes</p>
                   </div>
                 </div>
               </motion.div>
@@ -413,7 +370,7 @@ export default function App() {
                     <span
                       className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
                         !esp32Connected
-                          ? 'bg-slate-100 text-slate-700 border-slate-300'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200'
                           : isFull
                           ? 'bg-rose-50 text-rose-700 border-rose-200'
                           : 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -456,9 +413,9 @@ export default function App() {
                       <div>
                         <p className="text-slate-400">Ultrasonic Clearance</p>
                         <p className="font-mono font-semibold text-slate-800 mt-0.5">
-                          {esp32Connected
+                          {esp32Connected && hasRealDistance
                             ? `${distanceCm.toFixed(1)} cm (${isFull ? 'Threshold Reached' : 'Clear'})`
-                            : 'No Sensor Signal'}
+                            : 'Dustbin Data Not Connected'}
                         </p>
                       </div>
                       <div>
@@ -573,7 +530,9 @@ export default function App() {
                 {esp32Connected ? 'Connected (Live)' : 'Not Connected'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                {esp32Connected ? 'Receiving 5s ESP32 heartbeats' : 'Waiting for ESP32 power-on'}
+                {esp32Connected
+                  ? `${connectedBins.length} active ESP32 node(s)`
+                  : 'Dustbin Data Not Connected'}
               </p>
             </div>
 
@@ -588,7 +547,7 @@ export default function App() {
               <p className="text-xs text-slate-500 mt-1">
                 {activeDispatch
                   ? `${activeDispatch.driverName} · ETA ${activeDispatch.etaMins}m`
-                  : 'All containers within capacity'}
+                  : 'No active pickup needed'}
               </p>
             </div>
 
@@ -663,7 +622,7 @@ export default function App() {
                     <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
                       <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
                         <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
-                          {esp32Connected || verifyingSeconds > 0
+                          {(esp32Connected && hasRealDistance) || verifyingSeconds > 0
                             ? `HC-SR04 (${distanceCm.toFixed(1)} cm)`
                             : 'NO SENSOR DATA'}
                         </span>
@@ -714,7 +673,7 @@ export default function App() {
                       <div>
                         <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
                         <p className="font-mono font-semibold text-slate-900 mt-1">
-                          {esp32Connected
+                          {esp32Connected && hasRealDistance
                             ? `${distanceCm.toFixed(1)} cm (${isFull ? '<= 10 cm FULL' : 'Clear'})`
                             : 'Dustbin Data Not Connected'}
                         </p>
@@ -800,19 +759,21 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Ward 12 Dispatch Map */}
+              {/* Live Hardware Dispatch Map (Only Connected Node) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
                     <MapPin className="w-4 h-4 text-emerald-600" />
                     <h3 className="text-sm font-bold text-slate-900">
-                      Ward 12 Collection Route Map
+                      Ward 12 Live Node Dispatch Map
                     </h3>
                   </div>
                   <span className="text-xs font-mono text-slate-500">
                     {activeDispatch
-                      ? `DISPATCHED: ${activeDispatch.truckNo} → BIN-101`
-                      : 'FLEET STANDBY AT DEPOT'}
+                      ? `DISPATCHED: ${activeDispatch.truckNo} → ${activeDispatch.binId}`
+                      : esp32Connected
+                      ? 'NODE ONLINE · FLEET STANDBY AT DEPOT'
+                      : 'WAITING FOR ESP32 NODE CONNECTION'}
                   </span>
                 </div>
 
@@ -832,64 +793,59 @@ export default function App() {
                     />
                   </svg>
 
-                  <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                    <motion.path
-                      d="M 15% 24% Q 36% 44%, 55% 58%"
-                      fill="none"
-                      stroke={isFull ? '#e11d48' : '#94a3b8'}
-                      strokeWidth={isFull ? '3' : '1.5'}
-                      strokeDasharray="6 6"
-                      animate={{ strokeDashoffset: isFull ? [24, 0] : 0 }}
-                      transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
-                    />
-                  </svg>
+                  {/* Route Line shown only when BIN-101 is connected */}
+                  {esp32Connected && (
+                    <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                      <motion.path
+                        d="M 18% 28% Q 42% 46%, 64% 62%"
+                        fill="none"
+                        stroke={isFull ? '#e11d48' : '#10b981'}
+                        strokeWidth={isFull ? '3' : '2'}
+                        strokeDasharray="6 6"
+                        animate={{ strokeDashoffset: isFull ? [24, 0] : 0 }}
+                        transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
+                      />
+                    </svg>
+                  )}
 
+                  {/* Depot Marker */}
                   <div
-                    style={{ left: '15%', top: '24%' }}
+                    style={{ left: '18%', top: '28%' }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm"
                   >
                     <Truck className="w-3 h-3 text-emerald-400" />
                     DEPOT
                   </div>
 
-                  {WARD_BINS.map((b) => (
+                  {/* Render ONLY connected hardware nodes */}
+                  {esp32Connected ? (
                     <div
-                      key={b.id}
-                      style={{ left: `${b.x}%`, top: `${b.y}%` }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center"
+                      style={{ left: '64%', top: '62%' }}
+                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10"
                     >
-                      <span className="w-3 h-3 rounded-full bg-emerald-500 border-2 border-white shadow-xs" />
-                      <span className="mt-1 px-1.5 py-0.5 rounded bg-white/90 border border-slate-200 text-[9px] font-mono text-slate-700">
-                        {b.id}
+                      <span
+                        className={`w-4 h-4 rounded-full border-2 border-white shadow-md ${
+                          isFull ? 'bg-rose-600 animate-bounce' : 'bg-emerald-600'
+                        }`}
+                      />
+                      <span
+                        className={`mt-1 px-2.5 py-0.5 rounded text-[10px] font-bold shadow-xs border ${
+                          isFull
+                            ? 'bg-rose-600 text-white border-rose-700'
+                            : 'bg-white text-slate-800 border-slate-200'
+                        }`}
+                      >
+                        {bin?.binId || 'BIN-101'} · {distanceCm.toFixed(1)} cm{' '}
+                        {isFull ? '(FULL)' : ''}
                       </span>
                     </div>
-                  ))}
-
-                  <div
-                    style={{ left: '55%', top: '58%' }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10"
-                  >
-                    <span
-                      className={`w-4 h-4 rounded-full border-2 border-white shadow-md ${
-                        !esp32Connected
-                          ? 'bg-slate-400'
-                          : isFull
-                          ? 'bg-rose-600 animate-bounce'
-                          : 'bg-emerald-600'
-                      }`}
-                    />
-                    <span
-                      className={`mt-1 px-2 py-0.5 rounded text-[10px] font-bold shadow-xs border ${
-                        !esp32Connected
-                          ? 'bg-slate-800 text-white border-slate-900'
-                          : isFull
-                          ? 'bg-rose-600 text-white border-rose-700'
-                          : 'bg-white text-slate-800 border-slate-200'
-                      }`}
-                    >
-                      BIN-101 {!esp32Connected ? '(OFFLINE)' : isFull ? '(FULL)' : ''}
-                    </span>
-                  </div>
+                  ) : (
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <span className="px-3 py-1.5 rounded-lg bg-white/95 border border-slate-300 text-xs font-semibold text-slate-600 shadow-xs">
+                        Dustbin Data Not Connected — No active nodes on map
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -946,7 +902,6 @@ export default function App() {
       {/* ================================================================= */}
       {view === 'dispatch' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          {/* Active Dispatch Ticket Banner */}
           {activeDispatch ? (
             <div className="bg-white border-2 border-rose-200 rounded-2xl p-6 shadow-xs space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -988,7 +943,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4-Step Live Trip Progress */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
                 {[
                   { step: '1. Sensor Triggered', desc: `HC-SR04 <= 10 cm`, done: true },
@@ -1039,7 +993,7 @@ export default function App() {
                     No Active Emergency Pickups
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Fleet is on standby. Drivers are auto-dispatched the moment any bin hits capacity.
+                    Fleet is on standby. Drivers are auto-dispatched when a connected bin reaches capacity.
                   </p>
                 </div>
               </div>
@@ -1056,9 +1010,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Driver Roster + Completed History */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 8 Columns: Driver Roster Cards */}
             <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
               <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                 <div>
@@ -1101,7 +1053,7 @@ export default function App() {
                             <Phone className="w-3 h-3" />
                             {drv.phone}
                           </span>
-                          <span>Trips Today: {drv.tripsToday}</span>
+                          <span>Trips Completed: {drv.tripsToday}</span>
                         </div>
                       </div>
                     </div>
@@ -1138,7 +1090,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right 4 Columns: Completed Pickups */}
             <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900">Completed Pickups</h3>
@@ -1182,60 +1133,70 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 4: ALL BINS INVENTORY & WARD ANALYTICS                       */}
+      {/* VIEW 4: CONNECTED BINS ONLY (NO DUMMY DATA)                       */}
       {/* ================================================================= */}
       {view === 'analytics' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          {/* Efficiency & SLA KPIs */}
+          {/* Real Runtime Metrics Only */}
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Avg Pickup Response</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">11.4 mins</p>
-              <p className="text-xs text-emerald-600 font-medium mt-1">
-                Target SLA &lt; 20 mins
+              <p className="text-xs font-medium text-slate-500">Connected ESP32 Bins</p>
+              <p
+                className={`text-2xl font-bold mt-2 ${
+                  connectedBins.length > 0 ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {connectedBins.length}
               </p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Route Fuel Reduction</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">~28%</p>
               <p className="text-xs text-slate-500 mt-1">
-                On-demand vs fixed daily rounds
+                {connectedBins.length > 0
+                  ? 'Active live telemetry nodes'
+                  : 'Dustbin Data Not Connected'}
               </p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Active Fleet Drivers</p>
+              <p className="text-xs font-medium text-slate-500">Full Bins Needing Pickup</p>
               <p className="text-2xl font-bold text-slate-900 mt-2">
-                0{drivers.filter((d) => d.status !== 'OFF_DUTY').length}
+                {connectedBins.filter((b) => b.status === 'FULL').length}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Across Ward 11 & Ward 12</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Clearance &le; {FULL_THRESHOLD_CM.toFixed(0)} cm
+              </p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Total Trips Completed</p>
+              <p className="text-xs font-medium text-slate-500">Available Drivers</p>
               <p className="text-2xl font-bold text-slate-900 mt-2">
-                {drivers.reduce((acc, d) => acc + d.tripsToday, 0)}
+                {drivers.filter((d) => d.status === 'AVAILABLE').length}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Zero overflow incidents</p>
+              <p className="text-xs text-slate-500 mt-1">Ready for auto-dispatch</p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <p className="text-xs font-medium text-slate-500">Completed Pickups</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">
+                {dispatchHistory.length}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">Verified sensor clearances</p>
             </div>
           </section>
 
-          {/* Ward Multi-Bin Inventory Table */}
+          {/* Connected Bins Directory Table */}
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Ward Smart Bin Telemetry Directory
+                  Live Connected Smart Bins
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Real-time ultrasonic headroom & sensor connectivity across ward nodes
+                  Displays only hardware nodes actively streaming ESP32 heartbeats
                 </p>
               </div>
 
               <div className="flex items-center gap-1.5 text-xs">
                 <Filter className="w-3.5 h-3.5 text-slate-400 mr-1" />
-                {['ALL', 'CRITICAL', 'OFFLINE'].map((f) => (
+                {['ALL', 'CRITICAL'].map((f) => (
                   <button
                     key={f}
                     onClick={() => setBinFilter(f)}
@@ -1245,89 +1206,89 @@ export default function App() {
                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {f === 'ALL'
-                      ? 'All Bins'
-                      : f === 'CRITICAL'
-                      ? 'Full / Critical'
-                      : 'Not Connected'}
+                    {f === 'ALL' ? `All Connected (${connectedBins.length})` : 'Full / Critical'}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold">
-                    <th className="py-3.5 px-6">Bin ID</th>
-                    <th className="py-3.5 px-4">Location & Ward</th>
-                    <th className="py-3.5 px-4">Sensor Connectivity</th>
-                    <th className="py-3.5 px-4">Ultrasonic Clearance</th>
-                    <th className="py-3.5 px-4">Capacity</th>
-                    <th className="py-3.5 px-6">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredBins.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/70">
-                      <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                        {item.id}
-                      </td>
-                      <td className="py-4 px-4">
-                        <p className="font-semibold text-slate-900">{item.name}</p>
-                        <p className="text-slate-500">{item.ward}</p>
-                      </td>
-                      <td className="py-4 px-4">
-                        {item.connected ? (
-                          <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                            Connected
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-rose-600 font-semibold">
-                            <span className="w-2 h-2 rounded-full bg-rose-500" />
-                            Dustbin Data Not Connected
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 font-mono text-slate-800">
-                        {item.connected ? `${item.distanceCm.toFixed(1)} cm` : '—'}
-                      </td>
-                      <td className="py-4 px-4">
-                        <div className="w-28 bg-slate-100 h-2 rounded-full overflow-hidden">
-                          <div
-                            style={{ width: `${item.connected ? item.fill : 0}%` }}
-                            className={`h-full ${
-                              item.isFull ? 'bg-rose-500' : 'bg-emerald-500'
-                            }`}
-                          />
-                        </div>
-                        <span className="text-[11px] text-slate-500 mt-1 block">
-                          {item.connected ? `${item.fill}%` : 'Offline'}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6">
-                        <span
-                          className={`px-2.5 py-1 rounded-full font-semibold border ${
-                            !item.connected
-                              ? 'bg-slate-100 text-slate-600 border-slate-200'
-                              : item.isFull
-                              ? 'bg-rose-50 text-rose-700 border-rose-200'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          }`}
-                        >
-                          {!item.connected
-                            ? 'Offline'
-                            : item.isFull
-                            ? 'Full — Dispatched'
-                            : 'Normal'}
-                        </span>
-                      </td>
+            {filteredConnectedBins.length === 0 ? (
+              <div className="p-12 text-center space-y-2">
+                <div className="w-11 h-11 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                  <Wifi className="w-5 h-5" />
+                </div>
+                <p className="text-sm font-bold text-slate-900">
+                  Dustbin Data Not Connected
+                </p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  No ESP32 dustbin nodes are currently sending telemetry. Power on your ESP32 board to see live ultrasonic readings here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold">
+                      <th className="py-3.5 px-6">Bin ID</th>
+                      <th className="py-3.5 px-4">Location</th>
+                      <th className="py-3.5 px-4">Connection</th>
+                      <th className="py-3.5 px-4">Ultrasonic Clearance</th>
+                      <th className="py-3.5 px-4">Fill Level</th>
+                      <th className="py-3.5 px-6">Status</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredConnectedBins.map((item) => {
+                      const pct = calcFillPercent(item);
+                      const full = item.status === 'FULL';
+                      return (
+                        <tr key={item.binId} className="hover:bg-slate-50/70">
+                          <td className="py-4 px-6 font-mono font-bold text-slate-900">
+                            {item.binId}
+                          </td>
+                          <td className="py-4 px-4 font-semibold text-slate-900">
+                            {item.location}
+                          </td>
+                          <td className="py-4 px-4">
+                            <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                              ESP32 Connected
+                            </span>
+                          </td>
+                          <td className="py-4 px-4 font-mono text-slate-800">
+                            {typeof item.distanceCm === 'number'
+                              ? `${item.distanceCm.toFixed(1)} cm`
+                              : '—'}
+                          </td>
+                          <td className="py-4 px-4">
+                            <div className="w-28 bg-slate-100 h-2 rounded-full overflow-hidden">
+                              <div
+                                style={{ width: `${pct}%` }}
+                                className={`h-full ${full ? 'bg-rose-500' : 'bg-emerald-500'}`}
+                              />
+                            </div>
+                            <span className="text-[11px] text-slate-500 mt-1 block">
+                              {pct}%
+                            </span>
+                          </td>
+                          <td className="py-4 px-6">
+                            <span
+                              className={`px-2.5 py-1 rounded-full font-semibold border ${
+                                full
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {full ? 'Full — Dispatched' : 'Space Available'}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </main>
       )}
