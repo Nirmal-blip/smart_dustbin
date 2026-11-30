@@ -236,7 +236,7 @@ app.post('/api/officer/login', (req, res) => {
     id: Date.now(),
     binId: 'OFFICER',
     type: 'RESET',
-    message: `Officer ${officer.name} (${officer.id}) logged into Control Room`,
+    message: `Officer ${officer.name} (${officer.id}) logged into Live Command`,
     timestamp: new Date().toISOString(),
   });
 
@@ -264,7 +264,6 @@ app.post('/api/officer/logout', (req, res) => {
   res.json({ success: true, ...getPayload() });
 });
 
-// Municipal Officer adds a new Driver
 app.post('/api/officer/drivers', (req, res) => {
   const { officerId, id, name, truckNo, phone, zone, pin } = req.body;
   const officer = officers.find(
@@ -393,7 +392,7 @@ app.post('/api/driver/logout', (req, res) => {
 });
 
 // =========================================================================
-// 4. TELEMETRY & DISPATCH WORKFLOW
+// 4. TELEMETRY UPDATE (ALERTS OFFICER ONLY — OFFICER ASSIGNS DRIVER)
 // =========================================================================
 app.post('/api/bin/update', (req, res) => {
   const { binId = 'BIN-101', isFull, distanceCm, source, location } = req.body;
@@ -426,39 +425,18 @@ app.post('/api/bin/update', (req, res) => {
   node.redLed = isFull;
   node.lastUpdated = new Date().toISOString();
 
+  // 1. BIN BECAME FULL -> NOTIFY CORPORATION OFFICER TO ASSIGN A DRIVER
   if (isFull && !wasAlreadyFull) {
-    const availableDriver = drivers.find(
-      (d) => d.loggedIn && d.status === 'AVAILABLE'
-    );
-
-    if (availableDriver) {
-      availableDriver.status = 'DISPATCHED';
-      availableDriver.assignedBin = node.binId;
-
-      activeDispatch = {
-        ticketId: `DSP-${Math.floor(1000 + Math.random() * 9000)}`,
-        binId: node.binId,
-        location: node.location,
-        driverId: availableDriver.id,
-        driverName: availableDriver.name,
-        truckNo: availableDriver.truckNo,
-        phone: availableDriver.phone,
-        stage: 'EN_ROUTE',
-        etaMins: 8,
-        createdAt: new Date().toISOString(),
-      };
-    }
-
     alertLogs.unshift({
       id: Date.now(),
       binId: node.binId,
       type: 'FULL_ALERT',
-      message: availableDriver
-        ? `${node.binId} full (${node.distanceCm} cm) — Dispatched ${availableDriver.name} (${availableDriver.truckNo})`
-        : `${node.binId} full (${node.distanceCm} cm) — No logged-in drivers available`,
+      message: `${node.binId} reached capacity (${node.distanceCm} cm) — Awaiting Municipal Officer driver assignment`,
       timestamp: new Date().toISOString(),
     });
-  } else if (!isFull && wasAlreadyFull) {
+  }
+  // 2. BIN EMPTIED -> CLOSE ACTIVE TICKET IF ASSIGNED & FREE DRIVER
+  else if (!isFull && wasAlreadyFull) {
     if (activeDispatch && activeDispatch.binId === node.binId) {
       const assignedDrv = drivers.find((d) => d.id === activeDispatch.driverId);
       if (assignedDrv) {
@@ -487,16 +465,29 @@ app.post('/api/bin/update', (req, res) => {
   res.json({ success: true, ...getPayload() });
 });
 
+// =========================================================================
+// 5. MUNICIPAL OFFICER ASSIGNS FULL BIN TO AN ON-DUTY DRIVER
+// =========================================================================
 app.post('/api/dispatch/assign', (req, res) => {
-  const { driverId } = req.body;
+  const { officerId, driverId, binId = 'BIN-101' } = req.body;
+  const officer = officers.find(
+    (o) => o.id.toUpperCase() === String(officerId || '').trim().toUpperCase()
+  );
+
+  if (!officer || !officer.loggedIn) {
+    return res
+      .status(403)
+      .json({ error: 'Only a logged-in Municipal Corporation Officer can assign drivers' });
+  }
+
   const targetDriver = drivers.find((d) => d.id === driverId);
-  const node = hardwareNodes['BIN-101'];
+  const node = hardwareNodes[binId] || hardwareNodes['BIN-101'];
 
   if (!targetDriver) {
     return res.status(404).json({ error: 'Driver not found' });
   }
   if (!targetDriver.loggedIn) {
-    return res.status(400).json({ error: 'Driver is currently logged out' });
+    return res.status(400).json({ error: 'Driver is currently logged out (Off Duty)' });
   }
 
   if (activeDispatch && activeDispatch.driverId !== driverId) {
@@ -518,8 +509,9 @@ app.post('/api/dispatch/assign', (req, res) => {
     driverName: targetDriver.name,
     truckNo: targetDriver.truckNo,
     phone: targetDriver.phone,
+    assignedByOfficer: `${officer.name} (${officer.id})`,
     stage: 'EN_ROUTE',
-    etaMins: 7,
+    etaMins: 8,
     createdAt: activeDispatch?.createdAt || new Date().toISOString(),
   };
 
@@ -527,7 +519,7 @@ app.post('/api/dispatch/assign', (req, res) => {
     id: Date.now(),
     binId: node.binId,
     type: 'FULL_ALERT',
-    message: `Assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${node.binId}`,
+    message: `Officer ${officer.name} assigned ${targetDriver.name} (${targetDriver.truckNo}) to ${node.binId}`,
     timestamp: new Date().toISOString(),
   });
 

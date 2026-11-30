@@ -17,11 +17,8 @@ import {
   Clock,
   LayoutDashboard,
   Home,
-  ChevronRight,
-  Phone,
   UserCheck,
   BarChart3,
-  Navigation,
   Filter,
   LogIn,
   LogOut,
@@ -31,6 +28,7 @@ import {
   UserPlus,
   ShieldAlert,
   Trash,
+  Lock,
 } from 'lucide-react';
 
 const API_BASE = '/api/bin';
@@ -49,6 +47,7 @@ export default function App() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [verifyingSeconds, setVerifyingSeconds] = useState(0);
   const [binFilter, setBinFilter] = useState('ALL');
+  const [selectedDriverToAssign, setSelectedDriverToAssign] = useState('');
 
   // 1. Hidden Admin Auth State (accessible ONLY via #admin URL hash)
   const [adminSession, setAdminSession] = useState(() => {
@@ -63,7 +62,6 @@ export default function App() {
   const [adminError, setAdminError] = useState('');
   const [adminSuccess, setAdminSuccess] = useState('');
 
-  // New Officer Form (Admin)
   const [newOfficer, setNewOfficer] = useState({
     id: '',
     name: '',
@@ -82,7 +80,6 @@ export default function App() {
   const [officerError, setOfficerError] = useState('');
   const [officerSuccess, setOfficerSuccess] = useState('');
 
-  // New Driver Form (Corporation Officer)
   const [newDriver, setNewDriver] = useState({
     id: '',
     name: '',
@@ -96,13 +93,12 @@ export default function App() {
   const [loggedInDriverId, setLoggedInDriverId] = useState(
     () => localStorage.getItem('cleanroute_driver_id') || ''
   );
-  const [driverIdInput, setDriverIdInput] = useState('DRV-02');
-  const [driverPinInput, setDriverPinInput] = useState('2345');
+  const [driverIdInput, setDriverIdInput] = useState('DRV-01');
+  const [driverPinInput, setDriverPinInput] = useState('1234');
   const [driverError, setDriverError] = useState('');
 
   const timerRef = useRef(null);
 
-  // Detect hidden #admin route without exposing any UI link
   useEffect(() => {
     const checkHash = () => {
       if (window.location.hash === '#admin' || window.location.pathname === '/admin') {
@@ -146,6 +142,20 @@ export default function App() {
 
   const currentDriver =
     drivers.find((d) => d.id === loggedInDriverId && d.loggedIn) || null;
+
+  const availableLoggedInDrivers = drivers.filter(
+    (d) => d.loggedIn && d.status === 'AVAILABLE'
+  );
+
+  // Keep default dropdown selection synced with an available driver
+  useEffect(() => {
+    if (
+      availableLoggedInDrivers.length > 0 &&
+      !availableLoggedInDrivers.some((d) => d.id === selectedDriverToAssign)
+    ) {
+      setSelectedDriverToAssign(availableLoggedInDrivers[0].id);
+    }
+  }, [drivers]);
 
   // -------- ADMIN HANDLERS --------
   const handleAdminLogin = async (e) => {
@@ -255,6 +265,7 @@ export default function App() {
         setLoggedInOfficerId(data.officer.id);
         localStorage.setItem('cleanroute_officer_id', data.officer.id);
         syncPayload(data);
+        setView('dashboard'); // Redirect officer directly to Live Command
       }
     } catch {
       setOfficerError('Unable to reach server');
@@ -274,6 +285,7 @@ export default function App() {
         setLoggedInOfficerId('');
         localStorage.removeItem('cleanroute_officer_id');
         syncPayload(data);
+        setView('home');
       }
     } catch {
       setOfficerError('Logout failed');
@@ -379,7 +391,7 @@ export default function App() {
     }
   };
 
-  // -------- TELEMETRY & DISPATCH HANDLERS --------
+  // -------- TELEMETRY & OFFICER DISPATCH HANDLERS --------
   const sendBinState = async (fullState, distanceCm) => {
     try {
       const res = await fetch(`${API_BASE}/update`, {
@@ -400,14 +412,24 @@ export default function App() {
   };
 
   const handleAssignDriver = async (driverId) => {
+    if (!currentOfficer || !driverId) return;
+    setOfficerError('');
     try {
       const res = await fetch('/api/dispatch/assign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ driverId }),
+        body: JSON.stringify({
+          officerId: currentOfficer.id,
+          driverId,
+          binId: 'BIN-101',
+        }),
       });
       const data = await res.json();
-      if (data.success) syncPayload(data);
+      if (!res.ok) {
+        setOfficerError(data.error || 'Assignment failed');
+      } else {
+        syncPayload(data);
+      }
     } catch (err) {
       console.error('Assign failed:', err);
     }
@@ -484,7 +506,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FAFBFD] text-slate-900 font-sans antialiased selection:bg-emerald-200">
-      {/* Top Navigation Bar (Admin route is intentionally NOT listed here) */}
+      {/* Top Navigation Bar (Admin route is intentionally hidden) */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
           <button
@@ -507,6 +529,7 @@ export default function App() {
             </div>
           </button>
 
+          {/* Navigation Tabs: Live Command & Connected Bins appear ONLY when Officer is logged in */}
           <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto">
             <button
               onClick={() => setView('home')}
@@ -520,20 +543,36 @@ export default function App() {
               Overview
             </button>
 
-            <button
-              onClick={() => setView('dashboard')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                view === 'dashboard'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <LayoutDashboard className="w-3.5 h-3.5" />
-              Live Command
-              {isFull && (
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-              )}
-            </button>
+            {currentOfficer && (
+              <>
+                <button
+                  onClick={() => setView('dashboard')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    view === 'dashboard'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  Live Command
+                  {isFull && (
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setView('analytics')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                    view === 'analytics'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  Connected Bins ({connectedBins.length})
+                </button>
+              </>
+            )}
 
             <button
               onClick={() => setView('officerPortal')}
@@ -558,45 +597,41 @@ export default function App() {
               <UserCircle2 className="w-3.5 h-3.5" />
               {currentDriver ? `Driver: ${currentDriver.id}` : 'Driver Login'}
             </button>
-
-            <button
-              onClick={() => setView('analytics')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
-                view === 'analytics'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              Connected Bins ({connectedBins.length})
-            </button>
           </nav>
 
+          {/* Right Status Pill (Hardware telemetry hidden until Officer logs in) */}
           <div className="hidden lg:flex items-center gap-3 shrink-0">
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
-                !backendOnline
-                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                  : esp32Connected
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-rose-50 text-rose-700 border-rose-200'
-              }`}
-            >
-              <span
-                className={`w-2 h-2 rounded-full ${
+            {currentOfficer ? (
+              <div
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
                   !backendOnline
-                    ? 'bg-amber-500'
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
                     : esp32Connected
-                    ? 'bg-emerald-500 animate-pulse'
-                    : 'bg-rose-500'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
                 }`}
-              />
-              {!backendOnline
-                ? 'Connecting...'
-                : esp32Connected
-                ? 'ESP32 Connected'
-                : 'Dustbin Data Not Connected'}
-            </div>
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    !backendOnline
+                      ? 'bg-amber-500'
+                      : esp32Connected
+                      ? 'bg-emerald-500 animate-pulse'
+                      : 'bg-rose-500'
+                  }`}
+                />
+                {!backendOnline
+                  ? 'Connecting...'
+                  : esp32Connected
+                  ? 'ESP32 Connected'
+                  : 'Dustbin Data Not Connected'}
+              </div>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                <Lock className="w-3.5 h-3.5 text-slate-500" />
+                Officer Login Required for Live Telemetry
+              </span>
+            )}
           </div>
         </div>
       </header>
@@ -667,7 +702,6 @@ export default function App() {
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Admin Header Bar */}
               <div className="bg-slate-900 text-white rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
                   <div className="w-11 h-11 rounded-xl bg-emerald-600 flex items-center justify-center">
@@ -691,7 +725,6 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Add Municipal Corporation Officer Form */}
                 <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                   <div className="flex items-center gap-2">
                     <UserPlus className="w-4 h-4 text-emerald-600" />
@@ -809,7 +842,6 @@ export default function App() {
                   </form>
                 </div>
 
-                {/* Registered Officers List */}
                 <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
                   <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <h3 className="text-sm font-bold text-slate-900">
@@ -867,7 +899,7 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 1: PRODUCT OVERVIEW                                          */}
+      {/* VIEW 1: PRODUCT OVERVIEW (NO LIVE DUSTBIN DATA EXPOSED TO PUBLIC) */}
       {/* ================================================================= */}
       {view === 'home' && (
         <main>
@@ -893,21 +925,25 @@ export default function App() {
                 </div>
 
                 <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight text-slate-900 leading-[1.1]">
-                  Automated municipal dispatch when bins reach{' '}
-                  <span className="text-emerald-600">capacity.</span>
+                  Role-based municipal waste telemetry &{' '}
+                  <span className="text-emerald-600">controlled dispatch.</span>
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-                  CleanRoute connects live HC-SR04 ultrasonic depth sensors on an ESP32 directly to Municipal Corporation Officers and on-duty sanitation drivers—tracking only live connected hardware nodes.
+                  Live ESP32 dustbin fill levels are restricted exclusively to authenticated Municipal Corporation Officers, who inspect bin capacity and assign pickup dispatches directly to on-duty drivers.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3.5 pt-2">
                   <button
-                    onClick={() => setView('officerPortal')}
+                    onClick={() =>
+                      setView(currentOfficer ? 'dashboard' : 'officerPortal')
+                    }
                     className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
                   >
                     <Building2 className="w-4 h-4" />
-                    Corporation Officer Portal
+                    {currentOfficer
+                      ? 'Open Officer Live Command'
+                      : 'Corporation Officer Login'}
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
@@ -919,25 +955,6 @@ export default function App() {
                     Driver Shift Login
                   </button>
                 </div>
-
-                <div className="pt-6 grid grid-cols-3 gap-6 border-t border-slate-100 max-w-lg">
-                  <div>
-                    <p className="text-xl font-bold text-slate-900">&le; 10.0 cm</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Ultrasonic Trigger</p>
-                  </div>
-                  <div>
-                    <p className="text-xl font-bold text-slate-900">
-                      {drivers.filter((d) => d.loggedIn).length} On-Duty
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">Logged-In Drivers</p>
-                  </div>
-                  <div>
-                    <p className="text-xl font-bold text-slate-900">
-                      {connectedBins.length} Live
-                    </p>
-                    <p className="text-xs text-slate-500 mt-0.5">Connected Nodes</p>
-                  </div>
-                </div>
               </motion.div>
 
               <motion.div
@@ -946,97 +963,38 @@ export default function App() {
                 transition={{ duration: 0.5, delay: 0.1 }}
                 className="lg:col-span-5"
               >
-                <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-6 shadow-xl shadow-slate-200/50 space-y-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-[11px] font-mono font-semibold text-slate-500 uppercase">
-                        Live Node Preview
-                      </span>
-                      <h3 className="text-base font-bold text-slate-900">
-                        BIN-101 · Sector 4 Square
-                      </h3>
-                    </div>
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                        !esp32Connected
-                          ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : isFull
-                          ? 'bg-rose-50 text-rose-700 border-rose-200'
-                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                      }`}
-                    >
-                      {!esp32Connected
-                        ? 'Dustbin Data Not Connected'
-                        : isFull
-                        ? 'Full — Dispatched'
-                        : 'Space Available'}
-                    </span>
+                <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-6 shadow-xl shadow-slate-200/50 space-y-4">
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    Operational Workflow
                   </div>
 
-                  <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-6">
-                    <div className="relative w-28 h-36 rounded-b-2xl rounded-t-md border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end shrink-0">
-                      <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
-                        <div className="px-2.5 py-1 rounded-b-md bg-slate-800 text-[8px] font-mono font-bold text-sky-300">
-                          HC-SR04
-                        </div>
-                        <div
-                          className={`w-0.5 h-5 ${
-                            !esp32Connected
-                              ? 'border-l-2 border-dashed border-slate-300'
-                              : isFull
-                              ? 'border-l-2 border-dashed border-rose-500'
-                              : 'border-l-2 border-dashed border-sky-400'
-                          }`}
-                        />
-                      </div>
-
-                      <motion.div
-                        animate={{ height: esp32Connected ? `${fillPercent}%` : '0%' }}
-                        className={`w-full transition-colors ${
-                          isFull ? 'bg-rose-500' : 'bg-emerald-500'
-                        }`}
-                      />
+                  <div className="space-y-3 text-xs">
+                    <div className="bg-white border border-slate-200 rounded-xl p-4">
+                      <p className="font-bold text-slate-900">
+                        1. Municipal Corporation Officer Login
+                      </p>
+                      <p className="text-slate-600 mt-1">
+                        Only logged-in Corporation Officers view live ESP32 ultrasonic dustbin readings, manage drivers, and assign full bins to available trucks.
+                      </p>
                     </div>
 
-                    <div className="space-y-3 text-xs flex-1">
-                      <div>
-                        <p className="text-slate-400">Ultrasonic Clearance</p>
-                        <p className="font-mono font-semibold text-slate-800 mt-0.5">
-                          {esp32Connected && hasRealDistance
-                            ? `${distanceCm.toFixed(1)} cm (${isFull ? 'Threshold Reached' : 'Clear'})`
-                            : 'Dustbin Data Not Connected'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-400">Assigned Collection Unit</p>
-                        <p className="font-semibold text-slate-800 mt-0.5">
-                          {activeDispatch
-                            ? `${activeDispatch.driverName} (${activeDispatch.truckNo})`
-                            : 'Standby at Depot'}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setView('dashboard')}
-                        className="inline-flex items-center gap-1 text-emerald-700 font-semibold hover:underline cursor-pointer pt-1"
-                      >
-                        Control in Live Dashboard
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="bg-white border border-slate-200 rounded-xl p-4">
+                      <p className="font-bold text-slate-900">
+                        2. Officer Assigns Driver on Full Alert
+                      </p>
+                      <p className="text-slate-600 mt-1">
+                        When HC-SR04 clearance drops to &le; 10.0 cm, the Officer selects an on-duty driver and dispatches them to the bin location.
+                      </p>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
-                    <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">1. Detect</p>
-                      <p className="text-slate-500 mt-0.5">HC-SR04 Echo</p>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">2. Dispatch</p>
-                      <p className="text-slate-500 mt-0.5">On-Duty Driver</p>
-                    </div>
-                    <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">3. Clear</p>
-                      <p className="text-slate-500 mt-0.5">Verified Reset</p>
+                    <div className="bg-white border border-slate-200 rounded-xl p-4">
+                      <p className="font-bold text-slate-900">
+                        3. Driver Executes & Confirms Pickup
+                      </p>
+                      <p className="text-slate-600 mt-1">
+                        The assigned driver receives the task in their Driver Portal, empties the bin, and closes the dispatch ticket.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -1047,386 +1005,550 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 2: LIVE COMMAND DASHBOARD                                    */}
+      {/* VIEW 2: LIVE COMMAND DASHBOARD (MUNICIPAL OFFICER ONLY)           */}
       {/* ================================================================= */}
       {view === 'dashboard' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Hardware Node Status</span>
-                <Wifi
-                  className={`w-4 h-4 ${
-                    esp32Connected ? 'text-emerald-600' : 'text-rose-500'
-                  }`}
-                />
+          {!currentOfficer ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 max-w-md mx-auto text-center space-y-4 shadow-xs">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
               </div>
-              <p
-                className={`text-lg font-bold mt-2 ${
-                  esp32Connected ? 'text-emerald-700' : 'text-rose-600'
-                }`}
+              <h2 className="text-lg font-bold text-slate-900">
+                Restricted to Municipal Corporation Officers
+              </h2>
+              <p className="text-xs text-slate-500">
+                Live dustbin telemetry and driver dispatch controls can only be accessed after logging in as a Municipal Corporation Officer.
+              </p>
+              <button
+                onClick={() => setView('officerPortal')}
+                className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
               >
-                {esp32Connected ? 'Connected (Live)' : 'Not Connected'}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                {esp32Connected
-                  ? `${connectedBins.length} active ESP32 node(s)`
-                  : 'Dustbin Data Not Connected'}
-              </p>
+                <Building2 className="w-4 h-4" />
+                Go to Corporation Officer Login
+              </button>
             </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Assigned Vehicle</span>
-                <Truck className={`w-4 h-4 ${isFull ? 'text-rose-600' : 'text-slate-400'}`} />
-              </div>
-              <p className="text-lg font-bold text-slate-900 mt-2">
-                {activeDispatch ? activeDispatch.truckNo : 'Standby'}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                {activeDispatch
-                  ? `${activeDispatch.driverName} · ETA ${activeDispatch.etaMins}m`
-                  : `${drivers.filter((d) => d.loggedIn).length} driver(s) logged in`}
-              </p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Dispatch Events Logged</span>
-                <BellRing className="w-4 h-4 text-sky-600" />
-              </div>
-              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                {String(alertCount).padStart(2, '0')}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">ESP32 → Cloud API</p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Verification Filter</span>
-                <Clock className="w-4 h-4 text-amber-600" />
-              </div>
-              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">5.0s</p>
-              <p className="text-xs text-slate-500 mt-1">
-                Threshold &le; {FULL_THRESHOLD_CM.toFixed(0)} cm clearance
-              </p>
-            </div>
-          </section>
-
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-8 space-y-6">
-              <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
-                <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-slate-900 text-white">
-                      {bin?.binId || 'BIN-101'}
+          ) : (
+            <>
+              {/* Officer Context Banner */}
+              <div className="bg-slate-900 text-white rounded-2xl px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <Building2 className="w-5 h-5 text-emerald-400" />
+                  <div className="text-xs">
+                    <span className="font-bold text-sm block">
+                      Live Command — {currentOfficer.ward}
                     </span>
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        {bin?.location || 'Sector 4 — Community Square'}
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        ESP32 DevKit · HC-SR04 Ultrasonic (TRIG 5 / ECHO 18)
-                      </p>
-                    </div>
-                  </div>
-
-                  {!esp32Connected && verifyingSeconds === 0 ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                      <span className="w-2 h-2 rounded-full bg-rose-500" />
-                      Dustbin Data Not Connected
+                    <span className="text-slate-400">
+                      Logged in as {currentOfficer.name} ({currentOfficer.id})
                     </span>
-                  ) : isFull ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                      <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-                      Full — Driver Dispatched
-                    </span>
-                  ) : verifyingSeconds > 0 ? (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                      <span className="w-2 h-2 rounded-full bg-amber-500" />
-                      Verifying Depth ({verifyingSeconds}s)
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                      Operational — Space Available
-                    </span>
-                  )}
-                </div>
-
-                <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  <div className="md:col-span-4 flex flex-col items-center">
-                    <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
-                      <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
-                        <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
-                          {(esp32Connected && hasRealDistance) || verifyingSeconds > 0
-                            ? `HC-SR04 (${distanceCm.toFixed(1)} cm)`
-                            : 'NO SENSOR DATA'}
-                        </span>
-                        <div
-                          className={`w-0.5 h-6 ${
-                            !esp32Connected && verifyingSeconds === 0
-                              ? 'border-l-2 border-dashed border-slate-300'
-                              : isFull || verifyingSeconds > 0
-                              ? 'border-l-2 border-dashed border-rose-500'
-                              : 'border-l-2 border-dashed border-sky-400'
-                          }`}
-                        />
-                      </div>
-
-                      <motion.div
-                        animate={{
-                          height:
-                            !esp32Connected && verifyingSeconds === 0
-                              ? '0%'
-                              : isFull
-                              ? '90%'
-                              : verifyingSeconds > 0
-                              ? '84%'
-                              : `${fillPercent}%`,
-                        }}
-                        transition={{ type: 'spring', stiffness: 90, damping: 16 }}
-                        className={`w-full flex items-start justify-center pt-2 text-[11px] font-bold text-white transition-colors ${
-                          isFull
-                            ? 'bg-rose-500'
-                            : verifyingSeconds > 0
-                            ? 'bg-amber-500'
-                            : 'bg-emerald-500'
-                        }`}
-                      >
-                        {!esp32Connected && verifyingSeconds === 0
-                          ? ''
-                          : isFull
-                          ? '100% FULL'
-                          : verifyingSeconds > 0
-                          ? 'CHECKING'
-                          : `${fillPercent}%`}
-                      </motion.div>
-                    </div>
-                  </div>
-
-                  <div className="md:col-span-8 space-y-4">
-                    <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80 text-xs">
-                      <div>
-                        <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
-                        <p className="font-mono font-semibold text-slate-900 mt-1">
-                          {esp32Connected && hasRealDistance
-                            ? `${distanceCm.toFixed(1)} cm (${isFull ? '<= 10 cm FULL' : 'Clear'})`
-                            : 'Dustbin Data Not Connected'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-slate-500">Hardware Status LEDs</p>
-                        <div className="flex items-center gap-3 mt-1 font-medium text-slate-800">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full ${
-                                esp32Connected && !isFull ? 'bg-emerald-500' : 'bg-slate-300'
-                              }`}
-                            />
-                            Green (26)
-                          </span>
-                          <span className="inline-flex items-center gap-1.5">
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full ${
-                                esp32Connected && isFull ? 'bg-rose-600' : 'bg-slate-300'
-                              }`}
-                            />
-                            Red (23)
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {activeDispatch && (
-                      <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <span className="font-bold">
-                            Active Dispatch {activeDispatch.ticketId}:
-                          </span>{' '}
-                          {activeDispatch.driverName} ({activeDispatch.truckNo}) ·{' '}
-                          {activeDispatch.stage}
-                        </div>
-                        <button
-                          onClick={() => setView('officerPortal')}
-                          className="font-bold underline text-rose-700 cursor-pointer"
-                        >
-                          Officer Dispatch →
-                        </button>
-                      </div>
-                    )}
-
-                    {verifyingSeconds > 0 && (
-                      <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between font-medium">
-                        <span>Confirming &le; 10 cm level before dispatching vehicle...</span>
-                        <span className="font-mono font-bold">0{verifyingSeconds}s</span>
-                      </div>
-                    )}
-
-                    <div className="pt-1">
-                      <p className="text-xs font-medium text-slate-500 mb-2 flex items-center gap-1.5">
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        Interactive Hardware Simulator
-                      </p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={handleSimulateFill}
-                          disabled={isFull || verifyingSeconds > 0}
-                          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-rose-600 disabled:opacity-40 text-white transition cursor-pointer"
-                        >
-                          Simulate Full Bin (5s)
-                        </button>
-                        <button
-                          onClick={handleQuickDropTest}
-                          disabled={isFull || verifyingSeconds > 0}
-                          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 border border-slate-300 transition cursor-pointer"
-                        >
-                          Test 2s Trash Drop
-                        </button>
-                        <button
-                          onClick={handleEmptyBin}
-                          className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 transition cursor-pointer inline-flex items-center gap-1.5"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          Mark Emptied
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 </div>
-              </div>
-
-              {/* Live Hardware Dispatch Map */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <div className="flex items-center gap-2">
-                    <MapPin className="w-4 h-4 text-emerald-600" />
-                    <h3 className="text-sm font-bold text-slate-900">
-                      Ward 12 Live Node Dispatch Map
-                    </h3>
-                  </div>
-                  <span className="text-xs font-mono text-slate-500">
-                    {activeDispatch
-                      ? `DISPATCHED: ${activeDispatch.truckNo} → ${activeDispatch.binId}`
-                      : esp32Connected
-                      ? 'NODE ONLINE · FLEET STANDBY AT DEPOT'
-                      : 'WAITING FOR ESP32 NODE CONNECTION'}
-                  </span>
-                </div>
-
-                <div className="relative h-60 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden">
-                  <svg className="absolute inset-0 w-full h-full" xmlns="http://www.w3.org/2000/svg">
-                    <defs>
-                      <pattern id="streetGrid" width="48" height="48" patternUnits="userSpaceOnUse">
-                        <path d="M 48 0 L 0 0 0 48" fill="none" stroke="#e2e8f0" strokeWidth="1" />
-                      </pattern>
-                    </defs>
-                    <rect width="100%" height="100%" fill="url(#streetGrid)" />
-                    <path
-                      d="M 0 120 L 900 120 M 300 0 L 300 300 M 120 0 L 580 300"
-                      stroke="#cbd5e1"
-                      strokeWidth="4"
-                      fill="none"
-                    />
-                  </svg>
-
-                  {esp32Connected && (
-                    <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                      <motion.path
-                        d="M 18% 28% Q 42% 46%, 64% 62%"
-                        fill="none"
-                        stroke={isFull ? '#e11d48' : '#10b981'}
-                        strokeWidth={isFull ? '3' : '2'}
-                        strokeDasharray="6 6"
-                        animate={{ strokeDashoffset: isFull ? [24, 0] : 0 }}
-                        transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
-                      />
-                    </svg>
-                  )}
-
-                  <div
-                    style={{ left: '18%', top: '28%' }}
-                    className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm"
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setView('officerPortal')}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold cursor-pointer"
                   >
-                    <Truck className="w-3 h-3 text-emerald-400" />
-                    DEPOT
-                  </div>
-
-                  {esp32Connected ? (
-                    <div
-                      style={{ left: '64%', top: '62%' }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10"
-                    >
-                      <span
-                        className={`w-4 h-4 rounded-full border-2 border-white shadow-md ${
-                          isFull ? 'bg-rose-600 animate-bounce' : 'bg-emerald-600'
-                        }`}
-                      />
-                      <span
-                        className={`mt-1 px-2.5 py-0.5 rounded text-[10px] font-bold shadow-xs border ${
-                          isFull
-                            ? 'bg-rose-600 text-white border-rose-700'
-                            : 'bg-white text-slate-800 border-slate-200'
-                        }`}
-                      >
-                        {bin?.binId || 'BIN-101'} · {distanceCm.toFixed(1)} cm{' '}
-                        {isFull ? '(FULL)' : ''}
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <span className="px-3 py-1.5 rounded-lg bg-white/95 border border-slate-300 text-xs font-semibold text-slate-600 shadow-xs">
-                        Dustbin Data Not Connected — No active nodes on map
-                      </span>
-                    </div>
-                  )}
+                    Manage Drivers ({drivers.length})
+                  </button>
+                  <button
+                    onClick={handleOfficerLogout}
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Logout
+                  </button>
                 </div>
               </div>
-            </div>
 
-            <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="text-sm font-bold text-slate-900">Municipal Activity Log</h3>
-                <span className="text-xs font-mono text-slate-400">{logs.length} events</span>
-              </div>
-
-              <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
-                {logs.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-500 space-y-1">
-                    <p className="font-semibold text-slate-700">No events logged yet</p>
-                    <p>Connect your ESP32 sensor or log in as Officer / Driver.</p>
+              {/* KPI Summary Row */}
+              <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Hardware Node Status</span>
+                    <Wifi
+                      className={`w-4 h-4 ${
+                        esp32Connected ? 'text-emerald-600' : 'text-rose-500'
+                      }`}
+                    />
                   </div>
-                ) : (
-                  logs.map((log) => (
-                    <div key={log.id} className="p-4 text-xs space-y-1.5 hover:bg-slate-50/70">
-                      <div className="flex items-center justify-between font-semibold">
-                        <span
-                          className={`inline-flex items-center gap-1.5 ${
-                            log.type === 'FULL_ALERT' ? 'text-rose-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {log.type === 'FULL_ALERT' ? (
-                            <AlertCircle className="w-3.5 h-3.5" />
-                          ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          )}
-                          {log.type === 'FULL_ALERT' ? 'Dispatch Alert' : 'System Event'}
+                  <p
+                    className={`text-lg font-bold mt-2 ${
+                      esp32Connected ? 'text-emerald-700' : 'text-rose-600'
+                    }`}
+                  >
+                    {esp32Connected ? 'Connected (Live)' : 'Not Connected'}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {esp32Connected
+                      ? `${connectedBins.length} active ESP32 node(s)`
+                      : 'Dustbin Data Not Connected'}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Dispatch Assignment</span>
+                    <Truck
+                      className={`w-4 h-4 ${
+                        activeDispatch
+                          ? 'text-emerald-600'
+                          : isFull
+                          ? 'text-rose-600'
+                          : 'text-slate-400'
+                      }`}
+                    />
+                  </div>
+                  <p className="text-lg font-bold text-slate-900 mt-2">
+                    {activeDispatch
+                      ? activeDispatch.truckNo
+                      : isFull
+                      ? 'Action Required'
+                      : 'Standby'}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {activeDispatch
+                      ? `${activeDispatch.driverName} (${activeDispatch.stage})`
+                      : isFull
+                      ? 'Select driver below to assign'
+                      : `${availableLoggedInDrivers.length} driver(s) available`}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Alert Events Logged</span>
+                    <BellRing className="w-4 h-4 text-sky-600" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                    {String(alertCount).padStart(2, '0')}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">ESP32 → Cloud API</p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Verification Filter</span>
+                    <Clock className="w-4 h-4 text-amber-600" />
+                  </div>
+                  <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">5.0s</p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Threshold &le; {FULL_THRESHOLD_CM.toFixed(0)} cm clearance
+                  </p>
+                </div>
+              </section>
+
+              {/* Main Live Dustbin + Officer Driver Assignment Panel */}
+              <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="lg:col-span-8 space-y-6">
+                  <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
+                    <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-md bg-slate-900 text-white">
+                          {bin?.binId || 'BIN-101'}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-400">
-                          {new Date(log.timestamp).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            second: '2-digit',
-                          })}
-                        </span>
+                        <div>
+                          <h2 className="text-sm font-bold text-slate-900">
+                            {bin?.location || 'Sector 4 — Community Square'}
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            ESP32 DevKit · HC-SR04 Ultrasonic (TRIG 5 / ECHO 18)
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-slate-600 leading-relaxed">{log.message}</p>
+
+                      {!esp32Connected && verifyingSeconds === 0 ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                          <span className="w-2 h-2 rounded-full bg-rose-500" />
+                          Dustbin Data Not Connected
+                        </span>
+                      ) : isFull ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                          <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+                          {activeDispatch
+                            ? `Assigned to ${activeDispatch.driverName}`
+                            : 'Full — Assign Driver'}
+                        </span>
+                      ) : verifyingSeconds > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                          <span className="w-2 h-2 rounded-full bg-amber-500" />
+                          Verifying Depth ({verifyingSeconds}s)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                          Operational — Space Available
+                        </span>
+                      )}
                     </div>
-                  ))
-                )}
-              </div>
-            </div>
-          </section>
+
+                    <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+                      {/* Ultrasonic Tank Gauge */}
+                      <div className="md:col-span-4 flex flex-col items-center">
+                        <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
+                          <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
+                            <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
+                              {(esp32Connected && hasRealDistance) || verifyingSeconds > 0
+                                ? `HC-SR04 (${distanceCm.toFixed(1)} cm)`
+                                : 'NO SENSOR DATA'}
+                            </span>
+                            <div
+                              className={`w-0.5 h-6 ${
+                                !esp32Connected && verifyingSeconds === 0
+                                  ? 'border-l-2 border-dashed border-slate-300'
+                                  : isFull || verifyingSeconds > 0
+                                  ? 'border-l-2 border-dashed border-rose-500'
+                                  : 'border-l-2 border-dashed border-sky-400'
+                              }`}
+                            />
+                          </div>
+
+                          <motion.div
+                            animate={{
+                              height:
+                                !esp32Connected && verifyingSeconds === 0
+                                  ? '0%'
+                                  : isFull
+                                  ? '90%'
+                                  : verifyingSeconds > 0
+                                  ? '84%'
+                                  : `${fillPercent}%`,
+                            }}
+                            transition={{ type: 'spring', stiffness: 90, damping: 16 }}
+                            className={`w-full flex items-start justify-center pt-2 text-[11px] font-bold text-white transition-colors ${
+                              isFull
+                                ? 'bg-rose-500'
+                                : verifyingSeconds > 0
+                                ? 'bg-amber-500'
+                                : 'bg-emerald-500'
+                            }`}
+                          >
+                            {!esp32Connected && verifyingSeconds === 0
+                              ? ''
+                              : isFull
+                              ? '100% FULL'
+                              : verifyingSeconds > 0
+                              ? 'CHECKING'
+                              : `${fillPercent}%`}
+                          </motion.div>
+                        </div>
+                      </div>
+
+                      {/* Sensor Metrics & Officer Driver Assignment Box */}
+                      <div className="md:col-span-8 space-y-4">
+                        <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80 text-xs">
+                          <div>
+                            <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
+                            <p className="font-mono font-semibold text-slate-900 mt-1">
+                              {esp32Connected && hasRealDistance
+                                ? `${distanceCm.toFixed(1)} cm (${isFull ? '<= 10 cm FULL' : 'Clear'})`
+                                : 'Dustbin Data Not Connected'}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-slate-500">Hardware Status LEDs</p>
+                            <div className="flex items-center gap-3 mt-1 font-medium text-slate-800">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full ${
+                                    esp32Connected && !isFull
+                                      ? 'bg-emerald-500'
+                                      : 'bg-slate-300'
+                                  }`}
+                                />
+                                Green (26)
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full ${
+                                    esp32Connected && isFull
+                                      ? 'bg-rose-600'
+                                      : 'bg-slate-300'
+                                  }`}
+                                />
+                                Red (23)
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* OFFICER ACTION: ASSIGN DRIVER WHEN BIN IS FULL */}
+                        {isFull && !activeDispatch && (
+                          <div className="p-4 rounded-xl bg-rose-50 border-2 border-rose-300 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-rose-800 uppercase">
+                                Bin Full Alert — Officer Action Required
+                              </span>
+                            </div>
+                            <p className="text-xs text-rose-900">
+                              Select an on-duty sanitation driver to dispatch for{' '}
+                              <span className="font-bold">{bin?.binId || 'BIN-101'}</span>:
+                            </p>
+
+                            {availableLoggedInDrivers.length === 0 ? (
+                              <p className="text-xs font-semibold text-rose-700 bg-white p-2.5 rounded-lg border border-rose-200">
+                                No drivers are currently logged in. Ask a driver to sign in via the Driver Login tab.
+                              </p>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <select
+                                  value={selectedDriverToAssign}
+                                  onChange={(e) =>
+                                    setSelectedDriverToAssign(e.target.value)
+                                  }
+                                  className="px-3 py-2 rounded-lg border border-rose-300 bg-white text-xs font-semibold text-slate-900 flex-1 min-w-[200px]"
+                                >
+                                  {availableLoggedInDrivers.map((drv) => (
+                                    <option key={drv.id} value={drv.id}>
+                                      {drv.id} — {drv.name} ({drv.truckNo})
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <button
+                                  onClick={() =>
+                                    handleAssignDriver(selectedDriverToAssign)
+                                  }
+                                  className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                                >
+                                  <UserCheck className="w-4 h-4" />
+                                  Assign to Driver
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* ACTIVE DISPATCH STATUS BANNER */}
+                        {activeDispatch && (
+                          <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold">
+                                Dispatched ({activeDispatch.ticketId}):{' '}
+                                {activeDispatch.driverName} ({activeDispatch.truckNo})
+                              </span>
+                              <span className="font-mono font-bold px-2 py-0.5 rounded bg-emerald-200/70 text-emerald-900">
+                                {activeDispatch.stage}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {activeDispatch.stage === 'EN_ROUTE' && (
+                                <button
+                                  onClick={() => handleDispatchStage('ON_SITE')}
+                                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-semibold cursor-pointer"
+                                >
+                                  Mark Driver On-Site
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleDispatchStage('COMPLETED')}
+                                className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-semibold cursor-pointer"
+                              >
+                                Confirm Emptied & Close Ticket
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {verifyingSeconds > 0 && (
+                          <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between font-medium">
+                            <span>
+                              Confirming &le; 10 cm level before raising Officer Full Alert...
+                            </span>
+                            <span className="font-mono font-bold">0{verifyingSeconds}s</span>
+                          </div>
+                        )}
+
+                        <div className="pt-1">
+                          <p className="text-xs font-medium text-slate-500 mb-2 flex items-center gap-1.5">
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            Interactive Hardware Simulator
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              onClick={handleSimulateFill}
+                              disabled={isFull || verifyingSeconds > 0}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-rose-600 disabled:opacity-40 text-white transition cursor-pointer"
+                            >
+                              Simulate Full Bin (5s)
+                            </button>
+                            <button
+                              onClick={handleQuickDropTest}
+                              disabled={isFull || verifyingSeconds > 0}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-white hover:bg-slate-50 disabled:opacity-40 text-slate-700 border border-slate-300 transition cursor-pointer"
+                            >
+                              Test 2s Trash Drop
+                            </button>
+                            <button
+                              onClick={handleEmptyBin}
+                              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 transition cursor-pointer inline-flex items-center gap-1.5"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Mark Emptied
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live Hardware Dispatch Map */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <div className="flex items-center gap-2">
+                        <MapPin className="w-4 h-4 text-emerald-600" />
+                        <h3 className="text-sm font-bold text-slate-900">
+                          Ward 12 Live Node Dispatch Map
+                        </h3>
+                      </div>
+                      <span className="text-xs font-mono text-slate-500">
+                        {activeDispatch
+                          ? `DISPATCHED: ${activeDispatch.truckNo} → ${activeDispatch.binId}`
+                          : esp32Connected
+                          ? 'NODE ONLINE · FLEET STANDBY AT DEPOT'
+                          : 'WAITING FOR ESP32 NODE CONNECTION'}
+                      </span>
+                    </div>
+
+                    <div className="relative h-60 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden">
+                      <svg
+                        className="absolute inset-0 w-full h-full"
+                        xmlns="http://www.w3.org/2000/svg"
+                      >
+                        <defs>
+                          <pattern
+                            id="streetGrid"
+                            width="48"
+                            height="48"
+                            patternUnits="userSpaceOnUse"
+                          >
+                            <path
+                              d="M 48 0 L 0 0 0 48"
+                              fill="none"
+                              stroke="#e2e8f0"
+                              strokeWidth="1"
+                            />
+                          </pattern>
+                        </defs>
+                        <rect width="100%" height="100%" fill="url(#streetGrid)" />
+                        <path
+                          d="M 0 120 L 900 120 M 300 0 L 300 300 M 120 0 L 580 300"
+                          stroke="#cbd5e1"
+                          strokeWidth="4"
+                          fill="none"
+                        />
+                      </svg>
+
+                      {esp32Connected && (
+                        <svg className="absolute inset-0 w-full h-full pointer-events-none">
+                          <motion.path
+                            d="M 18% 28% Q 42% 46%, 64% 62%"
+                            fill="none"
+                            stroke={isFull ? '#e11d48' : '#10b981'}
+                            strokeWidth={isFull ? '3' : '2'}
+                            strokeDasharray="6 6"
+                            animate={{ strokeDashoffset: isFull ? [24, 0] : 0 }}
+                            transition={{ repeat: Infinity, duration: 1, ease: 'linear' }}
+                          />
+                        </svg>
+                      )}
+
+                      <div
+                        style={{ left: '18%', top: '28%' }}
+                        className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm"
+                      >
+                        <Truck className="w-3 h-3 text-emerald-400" />
+                        DEPOT
+                      </div>
+
+                      {esp32Connected ? (
+                        <div
+                          style={{ left: '64%', top: '62%' }}
+                          className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10"
+                        >
+                          <span
+                            className={`w-4 h-4 rounded-full border-2 border-white shadow-md ${
+                              isFull ? 'bg-rose-600 animate-bounce' : 'bg-emerald-600'
+                            }`}
+                          />
+                          <span
+                            className={`mt-1 px-2.5 py-0.5 rounded text-[10px] font-bold shadow-xs border ${
+                              isFull
+                                ? 'bg-rose-600 text-white border-rose-700'
+                                : 'bg-white text-slate-800 border-slate-200'
+                            }`}
+                          >
+                            {bin?.binId || 'BIN-101'} · {distanceCm.toFixed(1)} cm{' '}
+                            {isFull ? '(FULL)' : ''}
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <span className="px-3 py-1.5 rounded-lg bg-white/95 border border-slate-300 text-xs font-semibold text-slate-600 shadow-xs">
+                            Dustbin Data Not Connected — No active nodes on map
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Municipal Activity Log */}
+                <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Municipal Activity Log
+                    </h3>
+                    <span className="text-xs font-mono text-slate-400">
+                      {logs.length} events
+                    </span>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
+                    {logs.length === 0 ? (
+                      <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                        <p className="font-semibold text-slate-700">No events logged yet</p>
+                        <p>Connect your ESP32 sensor or simulate a full bin.</p>
+                      </div>
+                    ) : (
+                      logs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-4 text-xs space-y-1.5 hover:bg-slate-50/70"
+                        >
+                          <div className="flex items-center justify-between font-semibold">
+                            <span
+                              className={`inline-flex items-center gap-1.5 ${
+                                log.type === 'FULL_ALERT'
+                                  ? 'text-rose-700'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              {log.type === 'FULL_ALERT' ? (
+                                <AlertCircle className="w-3.5 h-3.5" />
+                              ) : (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              )}
+                              {log.type === 'FULL_ALERT'
+                                ? 'Dispatch Alert'
+                                : 'System Event'}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-400">
+                              {new Date(log.timestamp).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                          <p className="text-slate-600 leading-relaxed">{log.message}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </section>
+            </>
+          )}
         </main>
       )}
 
@@ -1445,7 +1567,7 @@ export default function App() {
                   Municipal Corporation Officer Login
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Sign in with your Corporation Officer ID and PIN to manage sanitation drivers and ward dispatches.
+                  Sign in to access Live Command dustbin telemetry, add sanitation drivers, and assign pickup dispatches.
                 </p>
               </div>
 
@@ -1489,7 +1611,7 @@ export default function App() {
                   className="w-full py-3 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold transition cursor-pointer inline-flex items-center justify-center gap-2"
                 >
                   <LogIn className="w-4 h-4" />
-                  Login as Corporation Officer
+                  Login & Open Live Command
                 </button>
               </form>
 
@@ -1521,52 +1643,27 @@ export default function App() {
                   </div>
                 </div>
 
-                <button
-                  onClick={handleOfficerLogout}
-                  className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
-                >
-                  <LogOut className="w-4 h-4" />
-                  Officer Logout
-                </button>
-              </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    onClick={() => setView('dashboard')}
+                    className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <LayoutDashboard className="w-4 h-4" />
+                    Go to Live Command
+                  </button>
 
-              {/* Active Dispatch Override Banner */}
-              {activeDispatch && (
-                <div className="bg-white border-2 border-rose-200 rounded-2xl p-6 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
-                        {activeDispatch.ticketId} · ACTIVE DISPATCH
-                      </span>
-                      <h3 className="text-base font-bold text-slate-900 mt-1">
-                        {activeDispatch.binId} → {activeDispatch.driverName} (
-                        {activeDispatch.truckNo})
-                      </h3>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      {activeDispatch.stage === 'EN_ROUTE' && (
-                        <button
-                          onClick={() => handleDispatchStage('ON_SITE')}
-                          className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Mark Arrived On-Site
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleDispatchStage('COMPLETED')}
-                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                      >
-                        Confirm Cleared & Close Ticket
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    onClick={handleOfficerLogout}
+                    className="px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Officer Logout
+                  </button>
                 </div>
-              )}
+              </div>
 
               {/* Add Driver Form + Fleet Roster */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Add New Sanitation Driver Form */}
                 <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                   <div className="flex items-center gap-2">
                     <UserPlus className="w-4 h-4 text-emerald-600" />
@@ -1583,7 +1680,7 @@ export default function App() {
                         </label>
                         <input
                           type="text"
-                          placeholder="DRV-05"
+                          placeholder="DRV-03"
                           value={newDriver.id}
                           onChange={(e) =>
                             setNewDriver({ ...newDriver, id: e.target.value })
@@ -1598,7 +1695,7 @@ export default function App() {
                         </label>
                         <input
                           type="text"
-                          placeholder="5678"
+                          placeholder="3456"
                           value={newDriver.pin}
                           onChange={(e) =>
                             setNewDriver({ ...newDriver, pin: e.target.value })
@@ -1694,7 +1791,7 @@ export default function App() {
                         Sanitation Driver Roster ({drivers.length})
                       </h3>
                       <p className="text-xs text-slate-500">
-                        Drivers added by Municipal Officers can log in via the Driver Login tab
+                        Assign on-duty drivers when a bin reaches capacity
                       </p>
                     </div>
                     <span className="text-xs font-mono text-slate-500">
@@ -1748,10 +1845,10 @@ export default function App() {
                           {isFull && drv.loggedIn && drv.status === 'AVAILABLE' && (
                             <button
                               onClick={() => handleAssignDriver(drv.id)}
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer inline-flex items-center gap-1"
                             >
                               <UserCheck className="w-3.5 h-3.5" />
-                              Dispatch
+                              Assign BIN-101
                             </button>
                           )}
 
@@ -1786,7 +1883,7 @@ export default function App() {
                 </div>
                 <h2 className="text-xl font-bold text-slate-900">Driver Shift Login</h2>
                 <p className="text-xs text-slate-500">
-                  Sign in with the Driver ID and PIN issued by your Municipal Corporation Officer.
+                  Sign in with the Driver ID and PIN issued by your Municipal Corporation Officer to receive pickup assignments.
                 </p>
               </div>
 
@@ -1799,7 +1896,7 @@ export default function App() {
                     type="text"
                     value={driverIdInput}
                     onChange={(e) => setDriverIdInput(e.target.value)}
-                    placeholder="e.g. DRV-02"
+                    placeholder="e.g. DRV-01"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-mono focus:outline-none focus:border-emerald-600"
                     required
                   />
@@ -1879,7 +1976,7 @@ export default function App() {
                 <div className="bg-white border-2 border-rose-300 rounded-2xl p-6 space-y-4">
                   <div className="flex items-center justify-between">
                     <span className="px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-bold">
-                      ASSIGNED PICKUP · {driverAssignedTask.ticketId}
+                      ASSIGNED BY OFFICER · {driverAssignedTask.ticketId}
                     </span>
                     <span className="font-mono text-xs text-rose-700 font-bold">
                       Stage: {driverAssignedTask.stage}
@@ -1891,7 +1988,7 @@ export default function App() {
                       {driverAssignedTask.binId} — {driverAssignedTask.location}
                     </h3>
                     <p className="text-xs text-slate-500 mt-1">
-                      Ultrasonic sensor reported full capacity (&le; 10.0 cm). Proceed to location and clear bin.
+                      Assigned by {driverAssignedTask.assignedByOfficer}. Proceed to bin location and confirm clearance once emptied.
                     </p>
                   </div>
 
@@ -1917,10 +2014,10 @@ export default function App() {
                 <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-2">
                   <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                   <h3 className="text-base font-bold text-slate-900">
-                    You Are On Duty — Standby for Dispatch
+                    You Are On Duty — Awaiting Officer Assignment
                   </h3>
                   <p className="text-xs text-slate-500 max-w-md mx-auto">
-                    Trips completed today:{' '}
+                    Your Municipal Corporation Officer will assign you a bin when capacity is reached. Trips completed today:{' '}
                     <span className="font-bold text-slate-900">
                       {currentDriver.tripsToday}
                     </span>
@@ -1934,59 +2031,15 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 5: CONNECTED BINS ONLY (NO DUMMY DATA)                       */}
+      {/* VIEW 5: CONNECTED BINS ONLY (MUNICIPAL OFFICER ONLY)              */}
       {/* ================================================================= */}
-      {view === 'analytics' && (
+      {view === 'analytics' && currentOfficer && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Connected ESP32 Bins</p>
-              <p
-                className={`text-2xl font-bold mt-2 ${
-                  connectedBins.length > 0 ? 'text-emerald-700' : 'text-rose-600'
-                }`}
-              >
-                {connectedBins.length}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                {connectedBins.length > 0
-                  ? 'Active live telemetry nodes'
-                  : 'Dustbin Data Not Connected'}
-              </p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Full Bins Needing Pickup</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">
-                {connectedBins.filter((b) => b.status === 'FULL').length}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Clearance &le; {FULL_THRESHOLD_CM.toFixed(0)} cm
-              </p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Logged-In Drivers</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">
-                {drivers.filter((d) => d.loggedIn).length}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">On-duty shift roster</p>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-xs font-medium text-slate-500">Completed Pickups</p>
-              <p className="text-2xl font-bold text-slate-900 mt-2">
-                {dispatchHistory.length}
-              </p>
-              <p className="text-xs text-slate-500 mt-1">Verified sensor clearances</p>
-            </div>
-          </section>
-
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Live Connected Smart Bins
+                  Live Connected Smart Bins (Officer View)
                 </h3>
                 <p className="text-xs text-slate-500">
                   Displays only hardware nodes actively streaming ESP32 heartbeats
@@ -2078,7 +2131,7 @@ export default function App() {
                                   : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               }`}
                             >
-                              {full ? 'Full — Dispatched' : 'Space Available'}
+                              {full ? 'Full — Officer Dispatch' : 'Space Available'}
                             </span>
                           </td>
                         </tr>
