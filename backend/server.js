@@ -74,7 +74,7 @@ let drivers = [
   },
 ];
 
-// -------- CONNECTED HARDWARE NODES --------
+// -------- CONNECTED HARDWARE NODES (20.0 CM MAX HEIGHT) --------
 const hardwareNodes = {
   'BIN-101': {
     binId: 'BIN-101',
@@ -431,7 +431,7 @@ app.post('/api/bin/update', (req, res) => {
       id: Date.now(),
       binId: node.binId,
       type: 'FULL_ALERT',
-      message: `${node.binId} reached capacity (${node.distanceCm} cm) — Awaiting Municipal Officer driver assignment`,
+      message: `${node.binId} reached capacity (${node.distanceCm} cm remaining) — Awaiting Municipal Officer driver assignment`,
       timestamp: new Date().toISOString(),
     });
   }
@@ -553,8 +553,9 @@ app.post('/api/dispatch/stage', (req, res) => {
     });
     activeDispatch = null;
 
+    // Reset to empty state for a 20.0 cm dustbin (19.0 cm empty headroom)
     node.status = 'AVAILABLE';
-    node.distanceCm = 32.0;
+    node.distanceCm = 19.0;
     node.greenLed = true;
     node.redLed = false;
     node.lastUpdated = new Date().toISOString();

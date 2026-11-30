@@ -9,7 +9,6 @@ import {
   RefreshCw,
   MapPin,
   Truck,
-  Cpu,
   Wifi,
   BellRing,
   ShieldCheck,
@@ -32,8 +31,8 @@ import {
 } from 'lucide-react';
 
 const API_BASE = '/api/bin';
-const BIN_HEIGHT_CM = 40.0;
-const FULL_THRESHOLD_CM = 10.0;
+const BIN_HEIGHT_CM = 20.0;
+const FULL_THRESHOLD_CM = 5.0;
 
 export default function App() {
   const [view, setView] = useState('home'); // 'home' | 'dashboard' | 'officerPortal' | 'driverPortal' | 'analytics' | 'hiddenAdmin'
@@ -147,7 +146,6 @@ export default function App() {
     (d) => d.loggedIn && d.status === 'AVAILABLE'
   );
 
-  // Keep default dropdown selection synced with an available driver
   useEffect(() => {
     if (
       availableLoggedInDrivers.length > 0 &&
@@ -265,7 +263,7 @@ export default function App() {
         setLoggedInOfficerId(data.officer.id);
         localStorage.setItem('cleanroute_officer_id', data.officer.id);
         syncPayload(data);
-        setView('dashboard'); // Redirect officer directly to Live Command
+        setView('dashboard');
       }
     } catch {
       setOfficerError('Unable to reach server');
@@ -459,7 +457,7 @@ export default function App() {
       setVerifyingSeconds(count);
       if (count <= 0) {
         clearInterval(timerRef.current);
-        sendBinState(true, 7.5);
+        sendBinState(true, 4.0); // 4.0 cm remaining out of 20.0 cm -> FULL
       }
     }, 1000);
   };
@@ -474,7 +472,7 @@ export default function App() {
   const handleEmptyBin = () => {
     clearInterval(timerRef.current);
     setVerifyingSeconds(0);
-    sendBinState(false, 32.0);
+    sendBinState(false, 19.0); // 19.0 cm remaining out of 20.0 cm -> Empty (~5%)
   };
 
   const isFull = bin?.status === 'FULL';
@@ -482,16 +480,23 @@ export default function App() {
   const hasRealDistance = typeof bin?.distanceCm === 'number';
   const distanceCm = hasRealDistance ? bin.distanceCm : 0;
 
+  // Accurate fill calculation for 20.0 cm total dustbin height
   const calcFillPercent = (node) => {
     if (node.status === 'FULL') return 100;
     if (typeof node.distanceCm !== 'number') return 0;
-    return Math.min(
-      95,
-      Math.max(10, Math.round(((BIN_HEIGHT_CM - node.distanceCm) / BIN_HEIGHT_CM) * 100))
-    );
+
+    const filledHeight = BIN_HEIGHT_CM - node.distanceCm;
+    const rawPercent = Math.round((filledHeight / BIN_HEIGHT_CM) * 100);
+    return Math.min(100, Math.max(0, rawPercent));
+  };
+
+  const calcFilledCm = (node) => {
+    if (typeof node?.distanceCm !== 'number') return 0;
+    return Math.min(BIN_HEIGHT_CM, Math.max(0, BIN_HEIGHT_CM - node.distanceCm));
   };
 
   const fillPercent = bin ? calcFillPercent(bin) : 0;
+  const filledCm = bin ? calcFilledCm(bin) : 0;
   const alertCount = logs.filter((l) => l.type === 'FULL_ALERT').length;
 
   const filteredConnectedBins = connectedBins.filter((item) => {
@@ -529,7 +534,6 @@ export default function App() {
             </div>
           </button>
 
-          {/* Navigation Tabs: Live Command & Connected Bins appear ONLY when Officer is logged in */}
           <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto">
             <button
               onClick={() => setView('home')}
@@ -599,7 +603,6 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right Status Pill (Hardware telemetry hidden until Officer logs in) */}
           <div className="hidden lg:flex items-center gap-3 shrink-0">
             {currentOfficer ? (
               <div
@@ -921,7 +924,7 @@ export default function App() {
               >
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
                   <Radio className="w-3.5 h-3.5 text-emerald-600" />
-                  ESP32 + HC-SR04 Ultrasonic Smart Sanitation
+                  ESP32 + HC-SR04 Ultrasonic Smart Sanitation ({BIN_HEIGHT_CM} cm Bin)
                 </div>
 
                 <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight text-slate-900 leading-[1.1]">
@@ -975,7 +978,7 @@ export default function App() {
                         1. Municipal Corporation Officer Login
                       </p>
                       <p className="text-slate-600 mt-1">
-                        Only logged-in Corporation Officers view live ESP32 ultrasonic dustbin readings, manage drivers, and assign full bins to available trucks.
+                        Only logged-in Corporation Officers view live ESP32 ultrasonic dustbin readings (0–{BIN_HEIGHT_CM} cm scale), manage drivers, and assign full bins.
                       </p>
                     </div>
 
@@ -984,7 +987,7 @@ export default function App() {
                         2. Officer Assigns Driver on Full Alert
                       </p>
                       <p className="text-slate-600 mt-1">
-                        When HC-SR04 clearance drops to &le; 10.0 cm, the Officer selects an on-duty driver and dispatches them to the bin location.
+                        When HC-SR04 clearance drops to &le; {FULL_THRESHOLD_CM.toFixed(1)} cm, the Officer selects an on-duty driver and dispatches them to the bin.
                       </p>
                     </div>
 
@@ -1039,7 +1042,7 @@ export default function App() {
                       Live Command — {currentOfficer.ward}
                     </span>
                     <span className="text-slate-400">
-                      Logged in as {currentOfficer.name} ({currentOfficer.id})
+                      Logged in as {currentOfficer.name} ({currentOfficer.id}) · Bin Height: {BIN_HEIGHT_CM} cm
                     </span>
                   </div>
                 </div>
@@ -1087,6 +1090,23 @@ export default function App() {
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between text-slate-500">
+                    <span className="text-xs font-medium">Current Fill Level</span>
+                    <Trash2 className={`w-4 h-4 ${isFull ? 'text-rose-600' : 'text-emerald-600'}`} />
+                  </div>
+                  <p className="text-lg font-bold text-slate-900 mt-2">
+                    {esp32Connected && hasRealDistance
+                      ? `${fillPercent}% (${filledCm.toFixed(1)} / ${BIN_HEIGHT_CM} cm)`
+                      : '—'}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {esp32Connected && hasRealDistance
+                      ? `Empty gap: ${distanceCm.toFixed(1)} cm`
+                      : 'Waiting for sensor ping'}
+                  </p>
+                </div>
+
+                <div className="bg-white border border-slate-200 rounded-xl p-5">
+                  <div className="flex items-center justify-between text-slate-500">
                     <span className="text-xs font-medium">Dispatch Assignment</span>
                     <Truck
                       className={`w-4 h-4 ${
@@ -1116,23 +1136,14 @@ export default function App() {
 
                 <div className="bg-white border border-slate-200 rounded-xl p-5">
                   <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-xs font-medium">Alert Events Logged</span>
-                    <BellRing className="w-4 h-4 text-sky-600" />
-                  </div>
-                  <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
-                    {String(alertCount).padStart(2, '0')}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">ESP32 → Cloud API</p>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-5">
-                  <div className="flex items-center justify-between text-slate-500">
-                    <span className="text-xs font-medium">Verification Filter</span>
+                    <span className="text-xs font-medium">Full Cutoff Threshold</span>
                     <Clock className="w-4 h-4 text-amber-600" />
                   </div>
-                  <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">5.0s</p>
+                  <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+                    &le; {FULL_THRESHOLD_CM.toFixed(1)} cm
+                  </p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Threshold &le; {FULL_THRESHOLD_CM.toFixed(0)} cm clearance
+                    Out of {BIN_HEIGHT_CM.toFixed(0)} cm max bin height
                   </p>
                 </div>
               </section>
@@ -1151,7 +1162,7 @@ export default function App() {
                             {bin?.location || 'Sector 4 — Community Square'}
                           </h2>
                           <p className="text-xs text-slate-500">
-                            ESP32 DevKit · HC-SR04 Ultrasonic (TRIG 5 / ECHO 18)
+                            Max Height: {BIN_HEIGHT_CM} cm · HC-SR04 Ultrasonic (TRIG 5 / ECHO 18)
                           </p>
                         </div>
                       </div>
@@ -1182,13 +1193,13 @@ export default function App() {
                     </div>
 
                     <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                      {/* Ultrasonic Tank Gauge */}
+                      {/* Ultrasonic 20 cm Tank Gauge */}
                       <div className="md:col-span-4 flex flex-col items-center">
                         <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
                           <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
                             <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
                               {(esp32Connected && hasRealDistance) || verifyingSeconds > 0
-                                ? `HC-SR04 (${distanceCm.toFixed(1)} cm)`
+                                ? `GAP: ${distanceCm.toFixed(1)} cm`
                                 : 'NO SENSOR DATA'}
                             </span>
                             <div
@@ -1208,9 +1219,9 @@ export default function App() {
                                 !esp32Connected && verifyingSeconds === 0
                                   ? '0%'
                                   : isFull
-                                  ? '90%'
+                                  ? '92%'
                                   : verifyingSeconds > 0
-                                  ? '84%'
+                                  ? '80%'
                                   : `${fillPercent}%`,
                             }}
                             transition={{ type: 'spring', stiffness: 90, damping: 16 }}
@@ -1231,16 +1242,19 @@ export default function App() {
                               : `${fillPercent}%`}
                           </motion.div>
                         </div>
+                        <span className="text-[11px] font-mono text-slate-500 mt-2">
+                          0 cm — {BIN_HEIGHT_CM} cm Capacity
+                        </span>
                       </div>
 
                       {/* Sensor Metrics & Officer Driver Assignment Box */}
                       <div className="md:col-span-8 space-y-4">
                         <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80 text-xs">
                           <div>
-                            <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
+                            <p className="text-slate-500">Trash Level / Empty Gap</p>
                             <p className="font-mono font-semibold text-slate-900 mt-1">
                               {esp32Connected && hasRealDistance
-                                ? `${distanceCm.toFixed(1)} cm (${isFull ? '<= 10 cm FULL' : 'Clear'})`
+                                ? `${filledCm.toFixed(1)} cm full · ${distanceCm.toFixed(1)} cm gap`
                                 : 'Dustbin Data Not Connected'}
                             </p>
                           </div>
@@ -1352,7 +1366,7 @@ export default function App() {
                         {verifyingSeconds > 0 && (
                           <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between font-medium">
                             <span>
-                              Confirming &le; 10 cm level before raising Officer Full Alert...
+                              Confirming &le; {FULL_THRESHOLD_CM.toFixed(1)} cm gap before raising Officer Full Alert...
                             </span>
                             <span className="font-mono font-bold">0{verifyingSeconds}s</span>
                           </div>
@@ -1361,7 +1375,7 @@ export default function App() {
                         <div className="pt-1">
                           <p className="text-xs font-medium text-slate-500 mb-2 flex items-center gap-1.5">
                             <SlidersHorizontal className="w-3.5 h-3.5" />
-                            Interactive Hardware Simulator
+                            Interactive Hardware Simulator (20 cm Bin)
                           </p>
                           <div className="flex flex-wrap gap-2">
                             <button
@@ -1477,7 +1491,7 @@ export default function App() {
                                 : 'bg-white text-slate-800 border-slate-200'
                             }`}
                           >
-                            {bin?.binId || 'BIN-101'} · {distanceCm.toFixed(1)} cm{' '}
+                            {bin?.binId || 'BIN-101'} · {fillPercent}% ({distanceCm.toFixed(1)} cm gap){' '}
                             {isFull ? '(FULL)' : ''}
                           </span>
                         </div>
@@ -1622,7 +1636,6 @@ export default function App() {
             </div>
           ) : (
             <div className="space-y-6">
-              {/* Officer Profile & Logout Header */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <div className="w-12 h-12 rounded-2xl bg-slate-900 text-white flex items-center justify-center">
@@ -1662,7 +1675,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Add Driver Form + Fleet Roster */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                 <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
                   <div className="flex items-center gap-2">
@@ -1783,7 +1795,6 @@ export default function App() {
                   </form>
                 </div>
 
-                {/* Fleet Drivers List */}
                 <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
                   <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
                     <div>
@@ -2039,7 +2050,7 @@ export default function App() {
             <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
-                  Live Connected Smart Bins (Officer View)
+                  Live Connected Smart Bins (20 cm Capacity · Officer View)
                 </h3>
                 <p className="text-xs text-slate-500">
                   Displays only hardware nodes actively streaming ESP32 heartbeats
@@ -2084,7 +2095,7 @@ export default function App() {
                       <th className="py-3.5 px-6">Bin ID</th>
                       <th className="py-3.5 px-4">Location</th>
                       <th className="py-3.5 px-4">Connection</th>
-                      <th className="py-3.5 px-4">Ultrasonic Clearance</th>
+                      <th className="py-3.5 px-4">Empty Gap / Trash Height</th>
                       <th className="py-3.5 px-4">Fill Level</th>
                       <th className="py-3.5 px-6">Status</th>
                     </tr>
@@ -2092,6 +2103,7 @@ export default function App() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredConnectedBins.map((item) => {
                       const pct = calcFillPercent(item);
+                      const filled = calcFilledCm(item);
                       const full = item.status === 'FULL';
                       return (
                         <tr key={item.binId} className="hover:bg-slate-50/70">
@@ -2109,7 +2121,7 @@ export default function App() {
                           </td>
                           <td className="py-4 px-4 font-mono text-slate-800">
                             {typeof item.distanceCm === 'number'
-                              ? `${item.distanceCm.toFixed(1)} cm`
+                              ? `${item.distanceCm.toFixed(1)} cm gap · ${filled.toFixed(1)} / ${BIN_HEIGHT_CM} cm`
                               : '—'}
                           </td>
                           <td className="py-4 px-4">
