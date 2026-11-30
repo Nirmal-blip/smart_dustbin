@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
   Trash2,
   ArrowRight,
@@ -20,7 +20,12 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
-const API_BASE = 'http://localhost:5000/api/bin';
+const API_BASE =
+  import.meta.env.VITE_API_BASE ||
+  'https://smart-dustbin-dlas.onrender.com/api/bin';
+
+const BIN_HEIGHT_CM = 40.0;
+const FULL_THRESHOLD_CM = 10.0;
 
 const WARD_BINS = [
   { id: 'BIN-102', name: 'Station Road East', x: 74, y: 28, fill: 42 },
@@ -54,12 +59,16 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const sendBinState = async (fullState) => {
+  const sendBinState = async (fullState, distanceCm) => {
     try {
       const res = await fetch(`${API_BASE}/update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ binId: 'BIN-101', isFull: fullState }),
+        body: JSON.stringify({
+          binId: 'BIN-101',
+          isFull: fullState,
+          distanceCm,
+        }),
       });
       const data = await res.json();
       if (data.success) {
@@ -81,7 +90,7 @@ export default function App() {
       setVerifyingSeconds(count);
       if (count <= 0) {
         clearInterval(timerRef.current);
-        sendBinState(true);
+        sendBinState(true, 7.5);
       }
     }, 1000);
   };
@@ -96,10 +105,20 @@ export default function App() {
   const handleEmptyBin = () => {
     clearInterval(timerRef.current);
     setVerifyingSeconds(0);
-    sendBinState(false);
+    sendBinState(false, 32.0);
   };
 
   const isFull = bin?.status === 'FULL';
+  const distanceCm =
+    typeof bin?.distanceCm === 'number' ? bin.distanceCm : isFull ? 8.0 : 30.0;
+
+  const fillPercent = isFull
+    ? 100
+    : Math.min(
+        95,
+        Math.max(10, Math.round(((BIN_HEIGHT_CM - distanceCm) / BIN_HEIGHT_CM) * 100))
+      );
+
   const alertCount = logs.filter((l) => l.type === 'FULL_ALERT').length;
 
   return (
@@ -160,26 +179,24 @@ export default function App() {
               className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
                 backendOnline
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                  : 'bg-amber-50 text-amber-700 border-amber-200'
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  backendOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                  backendOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
                 }`}
               />
-              {backendOnline ? 'ESP32 Gateway Live' : 'Demo Mode (Backend Offline)'}
+              {backendOnline ? 'Render Cloud Gateway Live' : 'Waking Cloud Server...'}
             </div>
           </div>
         </div>
       </header>
 
-      {/* VIEW 1: ATTRACTIVE PRODUCT HOME PAGE */}
+      {/* VIEW 1: PRODUCT OVERVIEW PAGE */}
       {view === 'home' && (
         <main>
-          {/* Hero Section */}
           <section className="relative overflow-hidden border-b border-slate-200/80 bg-white">
-            {/* Subtle Architectural Dot Pattern */}
             <div
               className="absolute inset-0 opacity-[0.35] pointer-events-none"
               style={{
@@ -198,7 +215,7 @@ export default function App() {
               >
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
                   <Radio className="w-3.5 h-3.5 text-emerald-600" />
-                  ESP32 + Infrared Break-Beam Smart Sanitation
+                  ESP32 + HC-SR04 Ultrasonic Smart Sanitation
                 </div>
 
                 <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight text-slate-900 leading-[1.1]">
@@ -207,7 +224,7 @@ export default function App() {
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-                  CleanRoute connects low-cost infrared rim sensors on an ESP32 microcontroller directly to municipal sanitation teams—eliminating overflowing public bins and unnecessary collection rounds.
+                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and cloud telemetry—eliminating overflowing public bins and unnecessary collection rounds.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -233,16 +250,16 @@ export default function App() {
                 {/* Hardware Spec Strip */}
                 <div className="pt-6 grid grid-cols-3 gap-6 border-t border-slate-100 max-w-lg">
                   <div>
-                    <p className="text-xl font-bold text-slate-900">940 nm</p>
-                    <p className="text-xs text-slate-500 mt-0.5">IR Rim Beam Pair</p>
+                    <p className="text-xl font-bold text-slate-900">&le; 10.0 cm</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Ultrasonic Trigger</p>
                   </div>
                   <div>
                     <p className="text-xl font-bold text-slate-900">5.0 sec</p>
                     <p className="text-xs text-slate-500 mt-0.5">False-Alarm Filter</p>
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-slate-900">&lt; 1 sec</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Express Alert Push</p>
+                    <p className="text-xl font-bold text-slate-900">HTTPS</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Render Cloud Sync</p>
                   </div>
                 </div>
               </motion.div>
@@ -275,24 +292,26 @@ export default function App() {
                     </span>
                   </div>
 
-                  {/* Clean Interactive Cross-Section Diagram */}
+                  {/* Ultrasonic Cross-Section Diagram */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-6">
                     <div className="relative w-28 h-36 rounded-b-2xl rounded-t-md border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end shrink-0">
-                      {/* IR Beam */}
-                      <div className="absolute top-4 inset-x-0 flex items-center justify-between px-1 z-10">
-                        <span className="w-2 h-3 rounded-r bg-sky-500" />
+                      {/* Top Lid Ultrasonic Module */}
+                      <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
+                        <div className="px-2.5 py-1 rounded-b-md bg-slate-800 text-[8px] font-mono font-bold text-sky-300">
+                          HC-SR04
+                        </div>
                         <div
-                          className={`flex-1 h-0.5 ${
+                          className={`w-0.5 h-5 ${
                             isFull
-                              ? 'border-t-2 border-dashed border-rose-500'
-                              : 'bg-sky-400'
+                              ? 'border-l-2 border-dashed border-rose-500'
+                              : 'border-l-2 border-dashed border-sky-400'
                           }`}
                         />
-                        <span className="w-2 h-3 rounded-l bg-slate-800" />
                       </div>
+
                       {/* Fill Level */}
                       <motion.div
-                        animate={{ height: isFull ? '90%' : '28%' }}
+                        animate={{ height: `${fillPercent}%` }}
                         className={`w-full transition-colors ${
                           isFull ? 'bg-rose-500' : 'bg-emerald-500'
                         }`}
@@ -301,13 +320,13 @@ export default function App() {
 
                     <div className="space-y-3 text-xs flex-1">
                       <div>
-                        <p className="text-slate-400">IR Beam State</p>
-                        <p className="font-semibold text-slate-800 mt-0.5">
-                          {isFull ? 'Interrupted at Top Rim' : 'Unobstructed (Clear)'}
+                        <p className="text-slate-400">Ultrasonic Clearance</p>
+                        <p className="font-mono font-semibold text-slate-800 mt-0.5">
+                          {distanceCm.toFixed(1)} cm ({isFull ? 'Threshold Reached' : 'Clear'})
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-400">Local Breadboard LEDs</p>
+                        <p className="text-slate-400">Local Hardware LEDs</p>
                         <div className="flex items-center gap-3 mt-1">
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                             <span
@@ -315,7 +334,7 @@ export default function App() {
                                 !isFull ? 'bg-emerald-500' : 'bg-slate-200'
                               }`}
                             />
-                            Green
+                            Green (26)
                           </span>
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                             <span
@@ -323,7 +342,7 @@ export default function App() {
                                 isFull ? 'bg-rose-600' : 'bg-slate-200'
                               }`}
                             />
-                            Red
+                            Red (23)
                           </span>
                         </div>
                       </div>
@@ -340,8 +359,8 @@ export default function App() {
                   {/* Mini Pipeline Steps */}
                   <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
-                      <p className="font-bold text-slate-800">1. Detect</p>
-                      <p className="text-slate-500 mt-0.5">IR Beam Broken</p>
+                      <p className="font-bold text-slate-800">1. Measure</p>
+                      <p className="text-slate-500 mt-0.5">HC-SR04 Echo</p>
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
                       <p className="font-bold text-slate-800">2. Verify</p>
@@ -349,7 +368,7 @@ export default function App() {
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
                       <p className="font-bold text-slate-800">3. Dispatch</p>
-                      <p className="text-slate-500 mt-0.5">Municipal Alert</p>
+                      <p className="text-slate-500 mt-0.5">Render + UI Sync</p>
                     </div>
                   </div>
                 </div>
@@ -357,14 +376,14 @@ export default function App() {
             </div>
           </section>
 
-          {/* How the Hardware & Cloud Architecture Works */}
+          {/* End-to-End Architecture */}
           <section className="max-w-7xl mx-auto px-6 py-16 space-y-10">
             <div className="max-w-2xl">
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">
                 End-to-End Architecture
               </p>
               <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
-                Built from simple components, engineered for reliability.
+                Built from reliable hardware, synced directly to the cloud.
               </h2>
             </div>
 
@@ -374,10 +393,10 @@ export default function App() {
                   <Cpu className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-bold text-slate-900">
-                  1. Top-Rim IR Break-Beam
+                  1. HC-SR04 Ultrasonic Depth
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  An IR transmitter LED and dark photodiode face each other across the upper rim of the dustbin. When garbage piles up and blocks the beam, GPIO 34 registers the state change immediately.
+                  Mounted beneath the bin lid on GPIO 5 (TRIG) and GPIO 18 (ECHO), the sensor averages 5 ultrasonic echo pulses every second to track remaining headroom in centimeters.
                 </p>
               </div>
 
@@ -389,7 +408,7 @@ export default function App() {
                   2. 5-Second Debounce Logic
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Tossing a single wrapper past the sensor won't trigger a false dispatch. The ESP32 verifies that the infrared beam stays continuously blocked for 5 seconds before switching from the Green LED to the Red LED.
+                  Tossing a wrapper past the sensor won't trigger a false dispatch. The ESP32 verifies that clearance stays at or below 10.0 cm for 5 continuous seconds before lighting Red LED (GPIO 23).
                 </p>
               </div>
 
@@ -398,10 +417,10 @@ export default function App() {
                   <BellRing className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-bold text-slate-900">
-                  3. Express API & Municipal Push
+                  3. Render API & Control Room
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Over built-in Wi-Fi, the ESP32 posts a status update to the Node/Express server, updating this live control room dashboard and pushing an instant alert to the municipal sanitation team.
+                  Over Wi-Fi, the ESP32 sends an encrypted HTTPS POST directly to the Express backend on Render, updating this municipal command dashboard and routing the collection vehicle.
                 </p>
               </div>
             </div>
@@ -442,13 +461,13 @@ export default function App() {
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Municipal Alerts Sent</span>
+                <span className="text-xs font-medium">Dispatch Events Logged</span>
                 <BellRing className="w-4 h-4 text-sky-600" />
               </div>
               <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
                 {String(alertCount).padStart(2, '0')}
               </p>
-              <p className="text-xs text-slate-500 mt-1">Express → Telegram / Control Room</p>
+              <p className="text-xs text-slate-500 mt-1">ESP32 → Render Cloud API</p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -457,7 +476,9 @@ export default function App() {
                 <Clock className="w-4 h-4 text-amber-600" />
               </div>
               <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">5.0s</p>
-              <p className="text-xs text-slate-500 mt-1">GPIO 34 debounce protection</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Threshold &le; {FULL_THRESHOLD_CM.toFixed(0)} cm clearance
+              </p>
             </div>
           </section>
 
@@ -465,7 +486,6 @@ export default function App() {
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left 8 Columns: Hardware Twin + Ward Map */}
             <div className="lg:col-span-8 space-y-6">
-              {/* Live Hardware Control Card */}
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -477,7 +497,7 @@ export default function App() {
                         {bin?.location || 'Sector 4 — Community Square'}
                       </h2>
                       <p className="text-xs text-slate-500">
-                        ESP32 DevKit · Top-Rim IR Sensor (GPIO 34)
+                        ESP32 DevKit · HC-SR04 Ultrasonic (TRIG 5 / ECHO 18)
                       </p>
                     </div>
                   </div>
@@ -490,7 +510,7 @@ export default function App() {
                   ) : verifyingSeconds > 0 ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                       <span className="w-2 h-2 rounded-full bg-amber-500" />
-                      Verifying Beam ({verifyingSeconds}s)
+                      Verifying Depth ({verifyingSeconds}s)
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -502,27 +522,29 @@ export default function App() {
 
                 {/* Visual Cross-Section + Hardware Specs */}
                 <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  {/* Left: Clean Bin Cross-Section */}
+                  {/* Left: Ultrasonic Bin Cross-Section */}
                   <div className="md:col-span-4 flex flex-col items-center">
                     <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
-                      <div className="absolute top-4 inset-x-0 flex items-center justify-between px-1.5 z-10">
-                        <span className="w-2 h-3.5 rounded-r bg-sky-500" title="IR Transmitter" />
+                      <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
+                        <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
+                          HC-SR04 ({distanceCm.toFixed(1)} cm)
+                        </span>
                         <div
-                          className={`flex-1 h-0.5 ${
+                          className={`w-0.5 h-6 ${
                             isFull || verifyingSeconds > 0
-                              ? 'border-t-2 border-dashed border-rose-500'
-                              : 'bg-sky-400'
+                              ? 'border-l-2 border-dashed border-rose-500'
+                              : 'border-l-2 border-dashed border-sky-400'
                           }`}
                         />
-                        <span className="w-2 h-3.5 rounded-l bg-slate-800" title="IR Receiver" />
                       </div>
-                      <span className="absolute top-1 inset-x-0 text-center text-[9px] font-mono font-semibold text-slate-500 z-10">
-                        {isFull || verifyingSeconds > 0 ? 'BEAM BLOCKED' : 'IR LINK OK'}
-                      </span>
 
                       <motion.div
                         animate={{
-                          height: isFull ? '90%' : verifyingSeconds > 0 ? '86%' : '26%',
+                          height: isFull
+                            ? '90%'
+                            : verifyingSeconds > 0
+                            ? '84%'
+                            : `${fillPercent}%`,
                         }}
                         transition={{ type: 'spring', stiffness: 90, damping: 16 }}
                         className={`w-full flex items-start justify-center pt-2 text-[11px] font-bold text-white transition-colors ${
@@ -533,7 +555,11 @@ export default function App() {
                             : 'bg-emerald-500'
                         }`}
                       >
-                        {isFull ? '100% FULL' : verifyingSeconds > 0 ? 'CHECKING' : '26%'}
+                        {isFull
+                          ? '100% FULL'
+                          : verifyingSeconds > 0
+                          ? 'CHECKING'
+                          : `${fillPercent}%`}
                       </motion.div>
                     </div>
                   </div>
@@ -542,13 +568,13 @@ export default function App() {
                   <div className="md:col-span-8 space-y-4">
                     <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80 text-xs">
                       <div>
-                        <p className="text-slate-500">IR Receiver (GPIO 34)</p>
+                        <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
                         <p className="font-mono font-semibold text-slate-900 mt-1">
-                          {isFull ? 'LOW (Obstructed)' : 'HIGH (Beam Clear)'}
+                          {distanceCm.toFixed(1)} cm ({isFull ? '<= 10 cm FULL' : 'Clear'})
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-500">Breadboard LEDs</p>
+                        <p className="text-slate-500">Hardware Status LEDs</p>
                         <div className="flex items-center gap-3 mt-1 font-medium text-slate-800">
                           <span className="inline-flex items-center gap-1.5">
                             <span
@@ -564,7 +590,7 @@ export default function App() {
                                 isFull ? 'bg-rose-600' : 'bg-slate-300'
                               }`}
                             />
-                            Red (27)
+                            Red (23)
                           </span>
                         </div>
                       </div>
@@ -572,7 +598,7 @@ export default function App() {
 
                     {verifyingSeconds > 0 && (
                       <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between font-medium">
-                        <span>Confirming solid fill before notifying Municipal Corp...</span>
+                        <span>Confirming &le; 10 cm level before dispatching vehicle...</span>
                         <span className="font-mono font-bold">0{verifyingSeconds}s</span>
                       </div>
                     )}
@@ -611,7 +637,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Clean Ward 12 Dispatch Map */}
+              {/* Ward 12 Dispatch Map */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
@@ -626,7 +652,6 @@ export default function App() {
                 </div>
 
                 <div className="relative h-60 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden">
-                  {/* Subtle Map Street Grid */}
                   <svg className="absolute inset-0 w-full h-full" xmlns="http://www.w3.org/2000/svg">
                     <defs>
                       <pattern id="streetGrid" width="48" height="48" patternUnits="userSpaceOnUse">
@@ -642,7 +667,6 @@ export default function App() {
                     />
                   </svg>
 
-                  {/* Route Line */}
                   <svg className="absolute inset-0 w-full h-full pointer-events-none">
                     <motion.path
                       d="M 15% 24% Q 36% 44%, 55% 58%"
@@ -655,7 +679,6 @@ export default function App() {
                     />
                   </svg>
 
-                  {/* Depot Marker */}
                   <div
                     style={{ left: '15%', top: '24%' }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[10px] font-bold flex items-center gap-1 shadow-sm"
@@ -664,7 +687,6 @@ export default function App() {
                     DEPOT
                   </div>
 
-                  {/* Neighboring Bins */}
                   {WARD_BINS.map((b) => (
                     <div
                       key={b.id}
@@ -678,7 +700,6 @@ export default function App() {
                     </div>
                   ))}
 
-                  {/* Live BIN-101 Marker */}
                   <div
                     style={{ left: '55%', top: '58%' }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10"
@@ -713,7 +734,7 @@ export default function App() {
                 {logs.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500 space-y-1">
                     <p className="font-semibold text-slate-700">No alerts triggered yet</p>
-                    <p>Click "Simulate Full Bin (5s)" to dispatch a municipal notification.</p>
+                    <p>Trigger from your ESP32 sensor or click "Simulate Full Bin (5s)".</p>
                   </div>
                 ) : (
                   logs.map((log) => (
