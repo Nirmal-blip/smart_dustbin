@@ -18,6 +18,11 @@ import {
   LayoutDashboard,
   Home,
   ChevronRight,
+  Phone,
+  UserCheck,
+  BarChart3,
+  Navigation,
+  Filter,
 } from 'lucide-react';
 
 const API_BASE = '/api/bin';
@@ -26,25 +31,66 @@ const BIN_HEIGHT_CM = 40.0;
 const FULL_THRESHOLD_CM = 10.0;
 
 const WARD_BINS = [
-  { id: 'BIN-102', name: 'Station Road East', x: 74, y: 28, fill: 42 },
-  { id: 'BIN-103', name: 'Central Market North', x: 24, y: 25, fill: 65 },
-  { id: 'BIN-104', name: 'Civic Center West', x: 22, y: 74, fill: 20 },
+  {
+    id: 'BIN-102',
+    name: 'Station Road East',
+    ward: 'Ward 12',
+    x: 74,
+    y: 28,
+    fill: 42,
+    distanceCm: 23.2,
+    connected: true,
+    lastCleared: '2h ago',
+  },
+  {
+    id: 'BIN-103',
+    name: 'Central Market North',
+    ward: 'Ward 11',
+    x: 24,
+    y: 25,
+    fill: 65,
+    distanceCm: 14.0,
+    connected: true,
+    lastCleared: '4h ago',
+  },
+  {
+    id: 'BIN-104',
+    name: 'Civic Center West',
+    ward: 'Ward 12',
+    x: 22,
+    y: 74,
+    fill: 20,
+    distanceCm: 32.0,
+    connected: true,
+    lastCleared: '1h ago',
+  },
 ];
 
 export default function App() {
-  const [view, setView] = useState('home'); // 'home' | 'dashboard'
+  const [view, setView] = useState('home'); // 'home' | 'dashboard' | 'dispatch' | 'analytics'
   const [bin, setBin] = useState(null);
+  const [drivers, setDrivers] = useState([]);
+  const [activeDispatch, setActiveDispatch] = useState(null);
+  const [dispatchHistory, setDispatchHistory] = useState([]);
   const [logs, setLogs] = useState([]);
   const [backendOnline, setBackendOnline] = useState(false);
   const [verifyingSeconds, setVerifyingSeconds] = useState(0);
+  const [binFilter, setBinFilter] = useState('ALL'); // 'ALL' | 'CRITICAL' | 'OFFLINE'
   const timerRef = useRef(null);
+
+  const syncPayload = (data) => {
+    if (data.bin) setBin(data.bin);
+    if (data.drivers) setDrivers(data.drivers);
+    setActiveDispatch(data.activeDispatch || null);
+    if (data.dispatchHistory) setDispatchHistory(data.dispatchHistory);
+    if (data.logs) setLogs(data.logs);
+  };
 
   const fetchStatus = async () => {
     try {
       const res = await fetch(API_BASE);
       const data = await res.json();
-      setBin(data.bin);
-      setLogs(data.logs || []);
+      syncPayload(data);
       setBackendOnline(true);
     } catch {
       setBackendOnline(false);
@@ -70,12 +116,37 @@ export default function App() {
         }),
       });
       const data = await res.json();
-      if (data.success) {
-        setBin(data.bin);
-        setLogs(data.logs);
-      }
+      if (data.success) syncPayload(data);
     } catch (err) {
       console.error('Update failed:', err);
+    }
+  };
+
+  const handleAssignDriver = async (driverId) => {
+    try {
+      const res = await fetch('/api/dispatch/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ driverId }),
+      });
+      const data = await res.json();
+      if (data.success) syncPayload(data);
+    } catch (err) {
+      console.error('Assign failed:', err);
+    }
+  };
+
+  const handleDispatchStage = async (stage) => {
+    try {
+      const res = await fetch('/api/dispatch/stage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stage }),
+      });
+      const data = await res.json();
+      if (data.success) syncPayload(data);
+    } catch (err) {
+      console.error('Stage update failed:', err);
     }
   };
 
@@ -121,15 +192,35 @@ export default function App() {
 
   const alertCount = logs.filter((l) => l.type === 'FULL_ALERT').length;
 
+  const allInventoryBins = [
+    {
+      id: bin?.binId || 'BIN-101',
+      name: bin?.location || 'Sector 4 — Community Square',
+      ward: 'Ward 12 (Live ESP32)',
+      fill: esp32Connected ? fillPercent : 0,
+      distanceCm,
+      connected: esp32Connected,
+      isFull,
+      lastCleared: activeDispatch ? 'Pickup En Route' : 'Live Telemetry',
+    },
+    ...WARD_BINS.map((b) => ({ ...b, isFull: b.fill >= 90 })),
+  ];
+
+  const filteredBins = allInventoryBins.filter((item) => {
+    if (binFilter === 'CRITICAL') return item.isFull;
+    if (binFilter === 'OFFLINE') return !item.connected;
+    return true;
+  });
+
   return (
     <div className="min-h-screen bg-[#FAFBFD] text-slate-900 font-sans antialiased selection:bg-emerald-200">
       {/* Shared Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-4">
           {/* Brand Logo */}
           <button
             onClick={() => setView('home')}
-            className="flex items-center gap-3 text-left cursor-pointer group"
+            className="flex items-center gap-3 text-left cursor-pointer group shrink-0"
           >
             <div className="w-9 h-9 rounded-xl bg-slate-900 text-white flex items-center justify-center shadow-sm group-hover:bg-emerald-600 transition-colors">
               <Trash2 className="w-4 h-4" />
@@ -144,11 +235,11 @@ export default function App() {
             </div>
           </button>
 
-          {/* Center Navigation Switcher */}
-          <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+          {/* Center 4-Tab Navigation Switcher */}
+          <nav className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 overflow-x-auto">
             <button
               onClick={() => setView('home')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 view === 'home'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -157,9 +248,10 @@ export default function App() {
               <Home className="w-3.5 h-3.5" />
               Overview
             </button>
+
             <button
               onClick={() => setView('dashboard')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                 view === 'dashboard'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -171,12 +263,41 @@ export default function App() {
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
               )}
             </button>
+
+            <button
+              onClick={() => setView('dispatch')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                view === 'dispatch'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Truck className="w-3.5 h-3.5" />
+              Driver Dispatch
+              {activeDispatch && (
+                <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                  1
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setView('analytics')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                view === 'analytics'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Bins & Analytics
+            </button>
           </nav>
 
           {/* Right Live Hardware Connection Pill */}
-          <div className="flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-3 shrink-0">
             <div
-              className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
                 !backendOnline
                   ? 'bg-amber-50 text-amber-700 border-amber-200'
                   : esp32Connected
@@ -203,7 +324,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* VIEW 1: PRODUCT OVERVIEW PAGE */}
+      {/* ================================================================= */}
+      {/* VIEW 1: PRODUCT OVERVIEW                                          */}
+      {/* ================================================================= */}
       {view === 'home' && (
         <main>
           <section className="relative overflow-hidden border-b border-slate-200/80 bg-white">
@@ -216,7 +339,6 @@ export default function App() {
             />
 
             <div className="relative max-w-7xl mx-auto px-6 py-16 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-              {/* Left Hero Copy */}
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -234,7 +356,7 @@ export default function App() {
                 </h1>
 
                 <p className="text-base sm:text-lg text-slate-600 max-w-2xl leading-relaxed">
-                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and cloud telemetry—eliminating overflowing public bins and unnecessary collection rounds.
+                  CleanRoute pairs an HC-SR04 ultrasonic depth sensor with an ESP32 microcontroller and automated driver dispatch—eliminating overflowing public bins and unnecessary collection rounds.
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3.5 pt-2">
@@ -242,22 +364,19 @@ export default function App() {
                     onClick={() => setView('dashboard')}
                     className="inline-flex items-center gap-2 px-6 py-3.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
                   >
-                    Open Municipal Dashboard
+                    Open Live Command
                     <ArrowRight className="w-4 h-4" />
                   </button>
 
                   <button
-                    onClick={() => {
-                      setView('dashboard');
-                      setTimeout(handleSimulateFill, 400);
-                    }}
+                    onClick={() => setView('dispatch')}
                     className="inline-flex items-center gap-2 px-5 py-3.5 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold transition cursor-pointer"
                   >
-                    Trigger Live Full-Bin Demo
+                    <Truck className="w-4 h-4 text-emerald-600" />
+                    Driver Dispatch Fleet
                   </button>
                 </div>
 
-                {/* Hardware Spec Strip */}
                 <div className="pt-6 grid grid-cols-3 gap-6 border-t border-slate-100 max-w-lg">
                   <div>
                     <p className="text-xl font-bold text-slate-900">&le; 10.0 cm</p>
@@ -268,8 +387,8 @@ export default function App() {
                     <p className="text-xs text-slate-500 mt-0.5">False-Alarm Filter</p>
                   </div>
                   <div>
-                    <p className="text-xl font-bold text-slate-900">HTTPS</p>
-                    <p className="text-xs text-slate-500 mt-0.5">Render Cloud Sync</p>
+                    <p className="text-xl font-bold text-slate-900">Auto-Assign</p>
+                    <p className="text-xs text-slate-500 mt-0.5">Driver Fleet Dispatch</p>
                   </div>
                 </div>
               </motion.div>
@@ -308,7 +427,6 @@ export default function App() {
                     </span>
                   </div>
 
-                  {/* Ultrasonic Cross-Section Diagram */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-6">
                     <div className="relative w-28 h-36 rounded-b-2xl rounded-t-md border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end shrink-0">
                       <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
@@ -344,25 +462,12 @@ export default function App() {
                         </p>
                       </div>
                       <div>
-                        <p className="text-slate-400">Local Hardware LEDs</p>
-                        <div className="flex items-center gap-3 mt-1">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full ${
-                                esp32Connected && !isFull ? 'bg-emerald-500' : 'bg-slate-200'
-                              }`}
-                            />
-                            Green (26)
-                          </span>
-                          <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full ${
-                                esp32Connected && isFull ? 'bg-rose-600' : 'bg-slate-200'
-                              }`}
-                            />
-                            Red (23)
-                          </span>
-                        </div>
+                        <p className="text-slate-400">Assigned Collection Unit</p>
+                        <p className="font-semibold text-slate-800 mt-0.5">
+                          {activeDispatch
+                            ? `${activeDispatch.driverName} (${activeDispatch.truckNo})`
+                            : 'Standby at Depot'}
+                        </p>
                       </div>
                       <button
                         onClick={() => setView('dashboard')}
@@ -374,7 +479,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Mini Pipeline Steps */}
                   <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
                       <p className="font-bold text-slate-800">1. Measure</p>
@@ -386,7 +490,7 @@ export default function App() {
                     </div>
                     <div className="bg-white border border-slate-200 rounded-lg p-2.5">
                       <p className="font-bold text-slate-800">3. Dispatch</p>
-                      <p className="text-slate-500 mt-0.5">Render + UI Sync</p>
+                      <p className="text-slate-500 mt-0.5">Driver Assigned</p>
                     </div>
                   </div>
                 </div>
@@ -394,14 +498,13 @@ export default function App() {
             </div>
           </section>
 
-          {/* End-to-End Architecture */}
           <section className="max-w-7xl mx-auto px-6 py-16 space-y-10">
             <div className="max-w-2xl">
               <p className="text-xs font-bold uppercase tracking-wider text-emerald-600">
                 End-to-End Architecture
               </p>
               <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">
-                Built from reliable hardware, synced directly to the cloud.
+                From ultrasonic depth sensing to automated driver dispatch.
               </h2>
             </div>
 
@@ -414,7 +517,7 @@ export default function App() {
                   1. HC-SR04 Ultrasonic Depth
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Mounted beneath the bin lid on GPIO 5 (TRIG) and GPIO 18 (ECHO), the sensor averages 5 ultrasonic echo pulses every second to track remaining headroom in centimeters.
+                  Mounted beneath the bin lid on GPIO 5 (TRIG) and GPIO 18 (ECHO), the sensor tracks remaining headroom in centimeters and sends 5-second heartbeats.
                 </p>
               </div>
 
@@ -426,19 +529,19 @@ export default function App() {
                   2. 5-Second Debounce Logic
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Tossing a wrapper past the sensor won't trigger a false dispatch. The ESP32 verifies that clearance stays at or below 10.0 cm for 5 continuous seconds before lighting Red LED (GPIO 23).
+                  Verifies that clearance stays at or below 10.0 cm for 5 continuous seconds before switching Red LED (GPIO 23) on and alerting the cloud backend.
                 </p>
               </div>
 
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-3">
                 <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                  <BellRing className="w-5 h-5" />
+                  <Truck className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-bold text-slate-900">
-                  3. Render API & Control Room
+                  3. Automated Fleet Dispatch
                 </h3>
                 <p className="text-sm text-slate-600 leading-relaxed">
-                  Over Wi-Fi, the ESP32 sends an encrypted HTTPS POST directly to the Express backend on Render, updating this municipal command dashboard and routing the collection vehicle.
+                  Upon receiving a FULL alert, the backend automatically assigns the nearest available municipal truck and closes the ticket once the sensor confirms clearance.
                 </p>
               </div>
             </div>
@@ -446,7 +549,9 @@ export default function App() {
         </main>
       )}
 
-      {/* VIEW 2: LIVE MUNICIPAL OPERATIONS DASHBOARD */}
+      {/* ================================================================= */}
+      {/* VIEW 2: LIVE COMMAND DASHBOARD                                    */}
+      {/* ================================================================= */}
       {view === 'dashboard' && (
         <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
           {/* Top Summary Strip */}
@@ -474,18 +579,16 @@ export default function App() {
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Pickup Required</span>
+                <span className="text-xs font-medium">Assigned Vehicle</span>
                 <Truck className={`w-4 h-4 ${isFull ? 'text-rose-600' : 'text-slate-400'}`} />
               </div>
-              <p
-                className={`text-2xl font-bold mt-2 tabular-nums ${
-                  isFull ? 'text-rose-600' : 'text-slate-900'
-                }`}
-              >
-                {isFull ? '01' : '00'}
+              <p className="text-lg font-bold text-slate-900 mt-2">
+                {activeDispatch ? activeDispatch.truckNo : 'Standby'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                {isFull ? 'Vehicle GJ-01-MC-409 dispatched' : 'All containers within capacity'}
+                {activeDispatch
+                  ? `${activeDispatch.driverName} · ETA ${activeDispatch.etaMins}m`
+                  : 'All containers within capacity'}
               </p>
             </div>
 
@@ -514,7 +617,6 @@ export default function App() {
 
           {/* Main Dashboard Grid */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 8 Columns: Hardware Twin + Ward Map */}
             <div className="lg:col-span-8 space-y-6">
               <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-2xs">
                 <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -540,7 +642,7 @@ export default function App() {
                   ) : isFull ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                       <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
-                      Full — Notification Dispatched
+                      Full — Driver Dispatched
                     </span>
                   ) : verifyingSeconds > 0 ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
@@ -557,7 +659,6 @@ export default function App() {
 
                 {/* Visual Cross-Section + Hardware Specs */}
                 <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
-                  {/* Left: Ultrasonic Bin Cross-Section */}
                   <div className="md:col-span-4 flex flex-col items-center">
                     <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
                       <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
@@ -608,7 +709,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Right: Hardware States & Simulator */}
                   <div className="md:col-span-8 space-y-4">
                     <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80 text-xs">
                       <div>
@@ -642,6 +742,24 @@ export default function App() {
                       </div>
                     </div>
 
+                    {activeDispatch && (
+                      <div className="px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-bold">
+                            Active Dispatch {activeDispatch.ticketId}:
+                          </span>{' '}
+                          {activeDispatch.driverName} ({activeDispatch.truckNo}) ·{' '}
+                          {activeDispatch.stage}
+                        </div>
+                        <button
+                          onClick={() => setView('dispatch')}
+                          className="font-bold underline text-rose-700 cursor-pointer"
+                        >
+                          Manage Driver →
+                        </button>
+                      </div>
+                    )}
+
                     {verifyingSeconds > 0 && (
                       <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between font-medium">
                         <span>Confirming &le; 10 cm level before dispatching vehicle...</span>
@@ -649,7 +767,6 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Simulation Buttons */}
                     <div className="pt-1">
                       <p className="text-xs font-medium text-slate-500 mb-2 flex items-center gap-1.5">
                         <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -693,7 +810,9 @@ export default function App() {
                     </h3>
                   </div>
                   <span className="text-xs font-mono text-slate-500">
-                    {isFull ? 'DISPATCHED: DEPOT → BIN-101' : 'FLEET STANDBY AT DEPOT'}
+                    {activeDispatch
+                      ? `DISPATCHED: ${activeDispatch.truckNo} → BIN-101`
+                      : 'FLEET STANDBY AT DEPOT'}
                   </span>
                 </div>
 
@@ -819,6 +938,397 @@ export default function App() {
               </div>
             </div>
           </section>
+        </main>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 3: DRIVER DISPATCH & FLEET MANAGEMENT                        */}
+      {/* ================================================================= */}
+      {view === 'dispatch' && (
+        <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
+          {/* Active Dispatch Ticket Banner */}
+          {activeDispatch ? (
+            <div className="bg-white border-2 border-rose-200 rounded-2xl p-6 shadow-xs space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-rose-600 text-white flex items-center justify-center">
+                    <Truck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-rose-100 text-rose-800">
+                        {activeDispatch.ticketId}
+                      </span>
+                      <span className="text-xs font-semibold text-rose-600">
+                        ACTIVE PICKUP DISPATCH
+                      </span>
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-900 mt-0.5">
+                      {activeDispatch.binId} · {activeDispatch.location}
+                    </h2>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeDispatch.stage === 'EN_ROUTE' && (
+                    <button
+                      onClick={() => handleDispatchStage('ON_SITE')}
+                      className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition cursor-pointer"
+                    >
+                      Mark Driver Arrived On-Site
+                    </button>
+                  )}
+                  <button
+                    onClick={() => handleDispatchStage('COMPLETED')}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Confirm Bin Emptied & Close Ticket
+                  </button>
+                </div>
+              </div>
+
+              {/* 4-Step Live Trip Progress */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
+                {[
+                  { step: '1. Sensor Triggered', desc: `HC-SR04 <= 10 cm`, done: true },
+                  {
+                    step: '2. Truck Assigned',
+                    desc: `${activeDispatch.truckNo}`,
+                    done: true,
+                  },
+                  {
+                    step: '3. Driver En Route',
+                    desc:
+                      activeDispatch.stage === 'ON_SITE'
+                        ? 'Arrived at Bin'
+                        : `ETA ~${activeDispatch.etaMins} mins`,
+                    done: true,
+                  },
+                  {
+                    step: '4. Emptied & Verified',
+                    desc:
+                      activeDispatch.stage === 'ON_SITE'
+                        ? 'Clearing waste now'
+                        : 'Awaiting clearance',
+                    done: activeDispatch.stage === 'ON_SITE',
+                  },
+                ].map((s, i) => (
+                  <div
+                    key={i}
+                    className={`p-3.5 rounded-xl border text-xs ${
+                      s.done
+                        ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                    }`}
+                  >
+                    <p className="font-bold">{s.step}</p>
+                    <p className="mt-0.5 opacity-80">{s.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <Navigation className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    No Active Emergency Pickups
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Fleet is on standby. Drivers are auto-dispatched the moment any bin hits capacity.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  setView('dashboard');
+                  setTimeout(handleSimulateFill, 300);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                Test Auto-Dispatch Workflow
+              </button>
+            </div>
+          )}
+
+          {/* Driver Roster + Completed History */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left 8 Columns: Driver Roster Cards */}
+            <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Municipal Sanitation Driver Fleet
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Live vehicle availability & manual dispatch override
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-500">
+                  {drivers.filter((d) => d.status === 'AVAILABLE').length} / {drivers.length}{' '}
+                  Available
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {drivers.map((drv) => (
+                  <div
+                    key={drv.id}
+                    className="p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/70"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-10 h-10 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
+                        {drv.name
+                          .split(' ')
+                          .map((n) => n[0])
+                          .join('')}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-slate-900">{drv.name}</p>
+                          <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            {drv.truckNo}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
+                          <span>{drv.zone}</span>
+                          <span className="inline-flex items-center gap-1">
+                            <Phone className="w-3 h-3" />
+                            {drv.phone}
+                          </span>
+                          <span>Trips Today: {drv.tripsToday}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                          drv.status === 'AVAILABLE'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : drv.status === 'OFF_DUTY'
+                            ? 'bg-slate-100 text-slate-500 border-slate-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {drv.status === 'AVAILABLE'
+                          ? 'Available'
+                          : drv.status === 'OFF_DUTY'
+                          ? 'Off Duty'
+                          : `Assigned (${drv.assignedBin})`}
+                      </span>
+
+                      {isFull && drv.status === 'AVAILABLE' && (
+                        <button
+                          onClick={() => handleAssignDriver(drv.id)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-emerald-600 text-white text-xs font-semibold transition cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <UserCheck className="w-3.5 h-3.5" />
+                          Assign BIN-101
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Right 4 Columns: Completed Pickups */}
+            <div className="lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">Completed Pickups</h3>
+                <span className="text-xs font-mono text-slate-400">
+                  {dispatchHistory.length} closed
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
+                {dispatchHistory.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 space-y-1">
+                    <p className="font-semibold text-slate-700">No completed trips yet</p>
+                    <p>Completed bin clearances will appear here with timestamps.</p>
+                  </div>
+                ) : (
+                  dispatchHistory.map((item) => (
+                    <div key={item.ticketId} className="p-4 text-xs space-y-1">
+                      <div className="flex items-center justify-between font-bold text-slate-900">
+                        <span>
+                          {item.ticketId} · {item.binId}
+                        </span>
+                        <span className="text-emerald-700 font-semibold">CLEARED</span>
+                      </div>
+                      <p className="text-slate-600">
+                        Driver: {item.driverName} ({item.truckNo})
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-400">
+                        Closed at{' '}
+                        {new Date(item.completedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </main>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 4: ALL BINS INVENTORY & WARD ANALYTICS                       */}
+      {/* ================================================================= */}
+      {view === 'analytics' && (
+        <main className="max-w-7xl mx-auto px-6 py-8 space-y-6">
+          {/* Efficiency & SLA KPIs */}
+          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <p className="text-xs font-medium text-slate-500">Avg Pickup Response</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">11.4 mins</p>
+              <p className="text-xs text-emerald-600 font-medium mt-1">
+                Target SLA &lt; 20 mins
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <p className="text-xs font-medium text-slate-500">Route Fuel Reduction</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">~28%</p>
+              <p className="text-xs text-slate-500 mt-1">
+                On-demand vs fixed daily rounds
+              </p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <p className="text-xs font-medium text-slate-500">Active Fleet Drivers</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">
+                0{drivers.filter((d) => d.status !== 'OFF_DUTY').length}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">Across Ward 11 & Ward 12</p>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <p className="text-xs font-medium text-slate-500">Total Trips Completed</p>
+              <p className="text-2xl font-bold text-slate-900 mt-2">
+                {drivers.reduce((acc, d) => acc + d.tripsToday, 0)}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">Zero overflow incidents</p>
+            </div>
+          </section>
+
+          {/* Ward Multi-Bin Inventory Table */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Ward Smart Bin Telemetry Directory
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Real-time ultrasonic headroom & sensor connectivity across ward nodes
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs">
+                <Filter className="w-3.5 h-3.5 text-slate-400 mr-1" />
+                {['ALL', 'CRITICAL', 'OFFLINE'].map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setBinFilter(f)}
+                    className={`px-3 py-1.5 rounded-lg font-semibold border transition cursor-pointer ${
+                      binFilter === f
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f === 'ALL'
+                      ? 'All Bins'
+                      : f === 'CRITICAL'
+                      ? 'Full / Critical'
+                      : 'Not Connected'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold">
+                    <th className="py-3.5 px-6">Bin ID</th>
+                    <th className="py-3.5 px-4">Location & Ward</th>
+                    <th className="py-3.5 px-4">Sensor Connectivity</th>
+                    <th className="py-3.5 px-4">Ultrasonic Clearance</th>
+                    <th className="py-3.5 px-4">Capacity</th>
+                    <th className="py-3.5 px-6">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredBins.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/70">
+                      <td className="py-4 px-6 font-mono font-bold text-slate-900">
+                        {item.id}
+                      </td>
+                      <td className="py-4 px-4">
+                        <p className="font-semibold text-slate-900">{item.name}</p>
+                        <p className="text-slate-500">{item.ward}</p>
+                      </td>
+                      <td className="py-4 px-4">
+                        {item.connected ? (
+                          <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                            Connected
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-rose-600 font-semibold">
+                            <span className="w-2 h-2 rounded-full bg-rose-500" />
+                            Dustbin Data Not Connected
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-4 px-4 font-mono text-slate-800">
+                        {item.connected ? `${item.distanceCm.toFixed(1)} cm` : '—'}
+                      </td>
+                      <td className="py-4 px-4">
+                        <div className="w-28 bg-slate-100 h-2 rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${item.connected ? item.fill : 0}%` }}
+                            className={`h-full ${
+                              item.isFull ? 'bg-rose-500' : 'bg-emerald-500'
+                            }`}
+                          />
+                        </div>
+                        <span className="text-[11px] text-slate-500 mt-1 block">
+                          {item.connected ? `${item.fill}%` : 'Offline'}
+                        </span>
+                      </td>
+                      <td className="py-4 px-6">
+                        <span
+                          className={`px-2.5 py-1 rounded-full font-semibold border ${
+                            !item.connected
+                              ? 'bg-slate-100 text-slate-600 border-slate-200'
+                              : item.isFull
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {!item.connected
+                            ? 'Offline'
+                            : item.isFull
+                            ? 'Full — Dispatched'
+                            : 'Normal'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </main>
       )}
     </div>
