@@ -6,13 +6,24 @@ const app = express();
 app.use(cors({ origin: process.env.FRONTEND_URL || '*' }));
 app.use(express.json());
 
+// -------- INCOMING REQUEST LOGGER (Shows in Render Logs) --------
+app.use((req, res, next) => {
+  const time = new Date().toISOString();
+  const origin = req.headers.origin || req.headers['user-agent'] || 'Unknown';
+  console.log(`[${time}] ${req.method} ${req.originalUrl} | Source: ${origin}`);
+  if (req.body && Object.keys(req.body).length > 0) {
+    console.log('  ↳ Body:', JSON.stringify(req.body));
+  }
+  next();
+});
+
 const PORT = process.env.PORT || 8000;
 
 let dustbinState = {
   binId: 'BIN-101',
   location: 'Sector 4 — Community Square, Ahmedabad',
   coordinates: { lat: 23.0225, lng: 72.5714 },
-  status: 'AVAILABLE', // 'AVAILABLE' | 'FULL'
+  status: 'AVAILABLE',
   distanceCm: 30.0,
   greenLed: true,
   redLed: false,
@@ -21,16 +32,17 @@ let dustbinState = {
 
 let alertLogs = [];
 
-// React dashboard polls this route
+// React dashboard polling route
 app.get('/api/bin', (req, res) => {
   res.json({ bin: dustbinState, logs: alertLogs });
 });
 
-// ESP32 sends POST requests to this route
+// Frontend simulator & ESP32 update route
 app.post('/api/bin/update', (req, res) => {
   const { binId, isFull, distanceCm } = req.body;
 
   if (typeof isFull !== 'boolean') {
+    console.warn('  ↳ REJECTED: isFull was not a boolean');
     return res.status(400).json({ error: 'isFull must be a boolean' });
   }
 
@@ -45,6 +57,10 @@ app.post('/api/bin/update', (req, res) => {
     redLed: isFull,
     lastUpdated: new Date().toISOString(),
   };
+
+  console.log(
+    `  ↳ STATE UPDATED: ${dustbinState.binId} is now ${dustbinState.status} (${dustbinState.distanceCm} cm)`
+  );
 
   if (isFull && !wasAlreadyFull) {
     alertLogs.unshift({
