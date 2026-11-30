@@ -66,6 +66,7 @@ export default function App() {
           binId: 'BIN-101',
           isFull: fullState,
           distanceCm,
+          source: 'simulator',
         }),
       });
       const data = await res.json();
@@ -107,6 +108,7 @@ export default function App() {
   };
 
   const isFull = bin?.status === 'FULL';
+  const esp32Connected = Boolean(bin?.esp32Connected);
   const distanceCm =
     typeof bin?.distanceCm === 'number' ? bin.distanceCm : isFull ? 8.0 : 30.0;
 
@@ -171,21 +173,31 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Right Live Gateway Pill */}
+          {/* Right Live Hardware Connection Pill */}
           <div className="flex items-center gap-3">
             <div
               className={`hidden sm:inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium border ${
-                backendOnline
+                !backendOnline
+                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                  : esp32Connected
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-700 border-amber-200'
+                  : 'bg-rose-50 text-rose-700 border-rose-200'
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  backendOnline ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                  !backendOnline
+                    ? 'bg-amber-500'
+                    : esp32Connected
+                    ? 'bg-emerald-500 animate-pulse'
+                    : 'bg-rose-500'
                 }`}
               />
-              {backendOnline ? 'Render Cloud Gateway Live' : 'Waking Cloud Server...'}
+              {!backendOnline
+                ? 'Connecting to Render...'
+                : esp32Connected
+                ? 'ESP32 Connected'
+                : 'Dustbin Data Not Connected'}
             </div>
           </div>
         </div>
@@ -281,35 +293,41 @@ export default function App() {
                     </div>
                     <span
                       className={`px-2.5 py-1 rounded-full text-xs font-semibold border ${
-                        isFull
+                        !esp32Connected
+                          ? 'bg-slate-100 text-slate-700 border-slate-300'
+                          : isFull
                           ? 'bg-rose-50 text-rose-700 border-rose-200'
                           : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                       }`}
                     >
-                      {isFull ? 'Full — Dispatched' : 'Space Available'}
+                      {!esp32Connected
+                        ? 'Dustbin Data Not Connected'
+                        : isFull
+                        ? 'Full — Dispatched'
+                        : 'Space Available'}
                     </span>
                   </div>
 
                   {/* Ultrasonic Cross-Section Diagram */}
                   <div className="bg-white rounded-xl border border-slate-200 p-5 flex items-center gap-6">
                     <div className="relative w-28 h-36 rounded-b-2xl rounded-t-md border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end shrink-0">
-                      {/* Top Lid Ultrasonic Module */}
                       <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
                         <div className="px-2.5 py-1 rounded-b-md bg-slate-800 text-[8px] font-mono font-bold text-sky-300">
                           HC-SR04
                         </div>
                         <div
                           className={`w-0.5 h-5 ${
-                            isFull
+                            !esp32Connected
+                              ? 'border-l-2 border-dashed border-slate-300'
+                              : isFull
                               ? 'border-l-2 border-dashed border-rose-500'
                               : 'border-l-2 border-dashed border-sky-400'
                           }`}
                         />
                       </div>
 
-                      {/* Fill Level */}
                       <motion.div
-                        animate={{ height: `${fillPercent}%` }}
+                        animate={{ height: esp32Connected ? `${fillPercent}%` : '0%' }}
                         className={`w-full transition-colors ${
                           isFull ? 'bg-rose-500' : 'bg-emerald-500'
                         }`}
@@ -320,7 +338,9 @@ export default function App() {
                       <div>
                         <p className="text-slate-400">Ultrasonic Clearance</p>
                         <p className="font-mono font-semibold text-slate-800 mt-0.5">
-                          {distanceCm.toFixed(1)} cm ({isFull ? 'Threshold Reached' : 'Clear'})
+                          {esp32Connected
+                            ? `${distanceCm.toFixed(1)} cm (${isFull ? 'Threshold Reached' : 'Clear'})`
+                            : 'No Sensor Signal'}
                         </p>
                       </div>
                       <div>
@@ -329,7 +349,7 @@ export default function App() {
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                             <span
                               className={`w-2.5 h-2.5 rounded-full ${
-                                !isFull ? 'bg-emerald-500' : 'bg-slate-200'
+                                esp32Connected && !isFull ? 'bg-emerald-500' : 'bg-slate-200'
                               }`}
                             />
                             Green (26)
@@ -337,7 +357,7 @@ export default function App() {
                           <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
                             <span
                               className={`w-2.5 h-2.5 rounded-full ${
-                                isFull ? 'bg-rose-600' : 'bg-slate-200'
+                                esp32Connected && isFull ? 'bg-rose-600' : 'bg-slate-200'
                               }`}
                             />
                             Red (23)
@@ -433,11 +453,23 @@ export default function App() {
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-medium">Active Smart Bins</span>
-                <Wifi className="w-4 h-4 text-emerald-600" />
+                <span className="text-xs font-medium">Hardware Node Status</span>
+                <Wifi
+                  className={`w-4 h-4 ${
+                    esp32Connected ? 'text-emerald-600' : 'text-rose-500'
+                  }`}
+                />
               </div>
-              <p className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">04</p>
-              <p className="text-xs text-slate-500 mt-1">1 Hardware Node + 3 Ward Bins</p>
+              <p
+                className={`text-lg font-bold mt-2 ${
+                  esp32Connected ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {esp32Connected ? 'Connected (Live)' : 'Not Connected'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                {esp32Connected ? 'Receiving 5s ESP32 heartbeats' : 'Waiting for ESP32 power-on'}
+              </p>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-5">
@@ -500,7 +532,12 @@ export default function App() {
                     </div>
                   </div>
 
-                  {isFull ? (
+                  {!esp32Connected && verifyingSeconds === 0 ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                      <span className="w-2 h-2 rounded-full bg-rose-500" />
+                      Dustbin Data Not Connected
+                    </span>
+                  ) : isFull ? (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
                       <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
                       Full — Notification Dispatched
@@ -525,11 +562,15 @@ export default function App() {
                     <div className="relative w-36 h-44 rounded-b-2xl rounded-t-lg border-2 border-slate-800 bg-slate-50 overflow-hidden flex flex-col justify-end">
                       <div className="absolute top-0 inset-x-0 flex flex-col items-center z-10">
                         <span className="px-2.5 py-0.5 rounded-b-md bg-slate-800 text-[9px] font-mono font-semibold text-sky-300">
-                          HC-SR04 ({distanceCm.toFixed(1)} cm)
+                          {esp32Connected || verifyingSeconds > 0
+                            ? `HC-SR04 (${distanceCm.toFixed(1)} cm)`
+                            : 'NO SENSOR DATA'}
                         </span>
                         <div
                           className={`w-0.5 h-6 ${
-                            isFull || verifyingSeconds > 0
+                            !esp32Connected && verifyingSeconds === 0
+                              ? 'border-l-2 border-dashed border-slate-300'
+                              : isFull || verifyingSeconds > 0
                               ? 'border-l-2 border-dashed border-rose-500'
                               : 'border-l-2 border-dashed border-sky-400'
                           }`}
@@ -538,11 +579,14 @@ export default function App() {
 
                       <motion.div
                         animate={{
-                          height: isFull
-                            ? '90%'
-                            : verifyingSeconds > 0
-                            ? '84%'
-                            : `${fillPercent}%`,
+                          height:
+                            !esp32Connected && verifyingSeconds === 0
+                              ? '0%'
+                              : isFull
+                              ? '90%'
+                              : verifyingSeconds > 0
+                              ? '84%'
+                              : `${fillPercent}%`,
                         }}
                         transition={{ type: 'spring', stiffness: 90, damping: 16 }}
                         className={`w-full flex items-start justify-center pt-2 text-[11px] font-bold text-white transition-colors ${
@@ -553,7 +597,9 @@ export default function App() {
                             : 'bg-emerald-500'
                         }`}
                       >
-                        {isFull
+                        {!esp32Connected && verifyingSeconds === 0
+                          ? ''
+                          : isFull
                           ? '100% FULL'
                           : verifyingSeconds > 0
                           ? 'CHECKING'
@@ -568,7 +614,9 @@ export default function App() {
                       <div>
                         <p className="text-slate-500">HC-SR04 Distance (GPIO 5/18)</p>
                         <p className="font-mono font-semibold text-slate-900 mt-1">
-                          {distanceCm.toFixed(1)} cm ({isFull ? '<= 10 cm FULL' : 'Clear'})
+                          {esp32Connected
+                            ? `${distanceCm.toFixed(1)} cm (${isFull ? '<= 10 cm FULL' : 'Clear'})`
+                            : 'Dustbin Data Not Connected'}
                         </p>
                       </div>
                       <div>
@@ -577,7 +625,7 @@ export default function App() {
                           <span className="inline-flex items-center gap-1.5">
                             <span
                               className={`w-2.5 h-2.5 rounded-full ${
-                                !isFull ? 'bg-emerald-500' : 'bg-slate-300'
+                                esp32Connected && !isFull ? 'bg-emerald-500' : 'bg-slate-300'
                               }`}
                             />
                             Green (26)
@@ -585,7 +633,7 @@ export default function App() {
                           <span className="inline-flex items-center gap-1.5">
                             <span
                               className={`w-2.5 h-2.5 rounded-full ${
-                                isFull ? 'bg-rose-600' : 'bg-slate-300'
+                                esp32Connected && isFull ? 'bg-rose-600' : 'bg-slate-300'
                               }`}
                             />
                             Red (23)
@@ -704,17 +752,23 @@ export default function App() {
                   >
                     <span
                       className={`w-4 h-4 rounded-full border-2 border-white shadow-md ${
-                        isFull ? 'bg-rose-600 animate-bounce' : 'bg-emerald-600'
+                        !esp32Connected
+                          ? 'bg-slate-400'
+                          : isFull
+                          ? 'bg-rose-600 animate-bounce'
+                          : 'bg-emerald-600'
                       }`}
                     />
                     <span
                       className={`mt-1 px-2 py-0.5 rounded text-[10px] font-bold shadow-xs border ${
-                        isFull
+                        !esp32Connected
+                          ? 'bg-slate-800 text-white border-slate-900'
+                          : isFull
                           ? 'bg-rose-600 text-white border-rose-700'
                           : 'bg-white text-slate-800 border-slate-200'
                       }`}
                     >
-                      BIN-101 {isFull ? '(FULL)' : ''}
+                      BIN-101 {!esp32Connected ? '(OFFLINE)' : isFull ? '(FULL)' : ''}
                     </span>
                   </div>
                 </div>
@@ -732,7 +786,7 @@ export default function App() {
                 {logs.length === 0 ? (
                   <div className="p-8 text-center text-xs text-slate-500 space-y-1">
                     <p className="font-semibold text-slate-700">No alerts triggered yet</p>
-                    <p>Trigger from your ESP32 sensor or click "Simulate Full Bin (5s)".</p>
+                    <p>Connect your ESP32 sensor or click "Simulate Full Bin (5s)".</p>
                   </div>
                 ) : (
                   logs.map((log) => (

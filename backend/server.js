@@ -6,7 +6,7 @@ const app = express();
 app.use(cors({ origin: process.env.FRONTEND_URL || '*' }));
 app.use(express.json());
 
-// -------- INCOMING REQUEST LOGGER (Shows in Render Logs) --------
+// -------- INCOMING REQUEST LOGGER --------
 app.use((req, res, next) => {
   const time = new Date().toISOString();
   const origin = req.headers.origin || req.headers['user-agent'] || 'Unknown';
@@ -18,6 +18,8 @@ app.use((req, res, next) => {
 });
 
 const PORT = process.env.PORT || 8000;
+const ESP32_TIMEOUT_MS = 12000; // 12 seconds without ESP32 heartbeat = disconnected
+let lastEsp32Ping = 0;
 
 let dustbinState = {
   binId: 'BIN-101',
@@ -32,18 +34,32 @@ let dustbinState = {
 
 let alertLogs = [];
 
-// React dashboard polling route
+// -------- GET CURRENT BIN STATUS --------
 app.get('/api/bin', (req, res) => {
-  res.json({ bin: dustbinState, logs: alertLogs });
+  const esp32Connected =
+    lastEsp32Ping > 0 && Date.now() - lastEsp32Ping <= ESP32_TIMEOUT_MS;
+
+  res.json({
+    bin: {
+      ...dustbinState,
+      esp32Connected,
+    },
+    logs: alertLogs,
+  });
 });
 
-// Frontend simulator & ESP32 update route
+// -------- POST TELEMETRY UPDATE (ESP32 OR SIMULATOR) --------
 app.post('/api/bin/update', (req, res) => {
-  const { binId, isFull, distanceCm } = req.body;
+  const { binId, isFull, distanceCm, source } = req.body;
 
   if (typeof isFull !== 'boolean') {
-    console.warn('  ↳ REJECTED: isFull was not a boolean');
+    console.warn('  ↳ REJECTED: isFull must be a boolean');
     return res.status(400).json({ error: 'isFull must be a boolean' });
+  }
+
+  // Only count hardware heartbeat when request does NOT come from the browser simulator
+  if (source !== 'simulator') {
+    lastEsp32Ping = Date.now();
   }
 
   const wasAlreadyFull = dustbinState.status === 'FULL';
@@ -59,7 +75,7 @@ app.post('/api/bin/update', (req, res) => {
   };
 
   console.log(
-    `  ↳ STATE UPDATED: ${dustbinState.binId} is now ${dustbinState.status} (${dustbinState.distanceCm} cm)`
+    `  ↳ STATE UPDATED: ${dustbinState.binId} = ${dustbinState.status} (${dustbinState.distanceCm} cm)`
   );
 
   if (isFull && !wasAlreadyFull) {
@@ -80,7 +96,14 @@ app.post('/api/bin/update', (req, res) => {
     });
   }
 
-  res.json({ success: true, bin: dustbinState, logs: alertLogs });
+  const esp32Connected =
+    lastEsp32Ping > 0 && Date.now() - lastEsp32Ping <= ESP32_TIMEOUT_MS;
+
+  res.json({
+    success: true,
+    bin: { ...dustbinState, esp32Connected },
+    logs: alertLogs,
+  });
 });
 
 app.listen(PORT, '0.0.0.0', () => {
